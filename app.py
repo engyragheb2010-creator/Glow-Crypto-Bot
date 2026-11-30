@@ -226,7 +226,7 @@ def fetch_data_slow(symbol, timeframe, limit=250):
 def check_auto_adx(adx_curr, adx_min=19.0):
     return adx_curr >= adx_min
 
-def analyze_smc(df, adx_min=19.0, rsi_buy=(48, 70), rsi_sell=(30, 52)):
+def analyze_smc(df, adx_min=19.0, rsi_buy=(48, 70), rsi_sell=(30, 52), max_ema20_dist=0.008):
     if df is None or len(df) < 200:
         return 'NONE', 0.0, 0.0
 
@@ -245,7 +245,12 @@ def analyze_smc(df, adx_min=19.0, rsi_buy=(48, 70), rsi_sell=(30, 52)):
     if not check_auto_adx(adx, adx_min):
         return 'NONE', 0.0, adx
 
-    # منطق الدخول المباشر الأصلي: توافق المتوسطات + موقع السعر فوق/تحت EMA200 + زخم RSI
+    # منع ملاحقة السعر لو بَعُد عن EMA20 بأكتر من 0.8%
+    ema20_dist = abs(closed_candle - ema_20) / ema_20 if ema_20 > 0 else 0.0
+    if ema20_dist > max_ema20_dist:
+        return 'NONE', 0.0, adx
+
+    # توافق المتوسطات + موقع السعر فوق/تحت EMA200 + زخم RSI
     if (ema_20 > ema_50 and closed_candle > ema_200 and closed_candle > ema_50
             and rsi_buy[0] < rsi < rsi_buy[1]):
         return 'BUY', atr_val, adx
@@ -342,7 +347,7 @@ if st.sidebar.button("☁️ Force Cloud Sync Now"):
     save_data()
     st.rerun()
 
-st.sidebar.caption("🤖 Original Direct Momentum 1H/15M (All 6 Coins Active)")
+st.sidebar.caption("🤖 Direct Momentum 1H/15M | Max EMA20 Dist: 0.8% | Max SL: 1.3%")
 st.sidebar.caption("💸 OKX Futures Fee: 0.10% (0.05% In + 0.05% Out)")
 
 swing_margin = st.sidebar.number_input("Margin / Trade ($):", min_value=1.0, value=5.0, step=0.5)
@@ -457,6 +462,7 @@ def scan_swing_mode(state, config, dfs_cache, margin, leverage):
     htf, ltf = config['htf'], config['ltf']
     adx_min = config['adx_min']
     rsi_buy, rsi_sell = config['rsi_buy'], config['rsi_sell']
+    max_ema20_dist = config['max_ema20_dist']
 
     for sym in SYMBOLS:
         df_htf = dfs_cache.get((sym, htf))
@@ -465,8 +471,12 @@ def scan_swing_mode(state, config, dfs_cache, margin, leverage):
             continue
 
         current_price = df_ltf['close'].iloc[-1]
-        sig_htf, _, adx_htf = analyze_smc(df_htf, adx_min=adx_min, rsi_buy=rsi_buy, rsi_sell=rsi_sell)
-        sig_ltf, _, _ = analyze_smc(df_ltf, adx_min=adx_min, rsi_buy=rsi_buy, rsi_sell=rsi_sell)
+        sig_htf, _, adx_htf = analyze_smc(
+            df_htf, adx_min=adx_min, rsi_buy=rsi_buy, rsi_sell=rsi_sell, max_ema20_dist=max_ema20_dist
+        )
+        sig_ltf, _, _ = analyze_smc(
+            df_ltf, adx_min=adx_min, rsi_buy=rsi_buy, rsi_sell=rsi_sell, max_ema20_dist=max_ema20_dist
+        )
         vol_ltf = df_ltf['volume'].iloc[-1]
 
         raw_atr = df_ltf['ATR'].iloc[-2]
@@ -493,6 +503,7 @@ def scan_swing_mode(state, config, dfs_cache, margin, leverage):
         ema50 = df_ltf['EMA50'].iloc[-2]
         ema200 = df_ltf['EMA200'].iloc[-2]
         closed_ltf = df_ltf['close'].iloc[-2]
+        ema20_dist = abs(closed_ltf - ema20) / ema20 if ema20 > 0 else 0.0
 
         if sym in state['active_trades']:
             t_obj = state['active_trades'][sym]
@@ -510,6 +521,8 @@ def scan_swing_mode(state, config, dfs_cache, margin, leverage):
             if trend_htf_up:
                 if ema20 <= ema50 or closed_ltf <= ema200 or closed_ltf <= ema50:
                     status = f"⏳ Wait {ltf} EMA Align ({htf} Up)"
+                elif ema20_dist > max_ema20_dist:
+                    status = f"🏃 Too Far from EMA20 ({ema20_dist*100:.2f}% > 0.8%)"
                 elif not (rsi_buy[0] < rsi_val < rsi_buy[1]):
                     status = f"⏳ Wait RSI {rsi_buy[0]}-{rsi_buy[1]}"
                 else:
@@ -517,6 +530,8 @@ def scan_swing_mode(state, config, dfs_cache, margin, leverage):
             elif trend_htf_down:
                 if ema20 >= ema50 or closed_ltf >= ema200 or closed_ltf >= ema50:
                     status = f"⏳ Wait {ltf} EMA Align ({htf} Down)"
+                elif ema20_dist > max_ema20_dist:
+                    status = f"🏃 Too Far from EMA20 ({ema20_dist*100:.2f}% > 0.8%)"
                 elif not (rsi_sell[0] < rsi_val < rsi_sell[1]):
                     status = f"⏳ Wait RSI {rsi_sell[0]}-{rsi_sell[1]}"
                 else:
@@ -561,7 +576,7 @@ def scan_swing_mode(state, config, dfs_cache, margin, leverage):
             sig_adx = adx_val
 
         if entry_side:
-            # تقييد TP1 و SL بسقف أقصى عشان ما يتوسعوش زيادة عن اللزوم وقت التذبذب
+            # تقييد TP1 و SL بسقف أقصى (SL بحد أقصى 1.3% و TP1 بين 1.6% و 1.8%)
             tp1_dist = min(max(eff_atr * tp1_mult, current_price * min_tp), current_price * max_tp)
             tp2_dist = min(max(eff_atr * tp2_mult, current_price * (min_tp * 2.0)), current_price * (max_tp * 2.0))
             sl_dist = min(max(eff_atr * sl_mult, current_price * min_sl), current_price * max_sl)
@@ -702,13 +717,14 @@ def render_strategy_section(state, live_prices, radar_rows, cooldown_mins, defau
 CLASSIC_SWING_CONFIG = {
     'htf': '1h', 'ltf': '15m',
     'adx_min': 19.0,
+    'max_ema20_dist': 0.008,
     'rsi_buy': (48, 70), 'rsi_sell': (30, 52),
-    'tp1_mult': 1.5, 'tp2_mult': 3.0, 'sl_mult': 1.5,
-    'min_tp': 0.015, 'max_tp': 0.020,
-    'min_sl': 0.015, 'max_sl': 0.020,
-    'htf_tp1': 1.8, 'htf_tp2': 3.6, 'htf_sl': 1.8,
-    'htf_min_tp': 0.018, 'htf_max_tp': 0.022,
-    'htf_min_sl': 0.018, 'htf_max_sl': 0.022,
+    'tp1_mult': 1.6, 'tp2_mult': 3.2, 'sl_mult': 1.2,
+    'min_tp': 0.016, 'max_tp': 0.018,
+    'min_sl': 0.011, 'max_sl': 0.013,
+    'htf_tp1': 1.8, 'htf_tp2': 3.6, 'htf_sl': 1.2,
+    'htf_min_tp': 0.017, 'htf_max_tp': 0.019,
+    'htf_min_sl': 0.012, 'htf_max_sl': 0.013,
     'htf_label': "🎯 Pro Swing (1h)", 'ltf_label': "🐢 Classic Swing (15m)",
     'cooldown_mins': 60
 }
