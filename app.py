@@ -346,7 +346,7 @@ if st.sidebar.button("☁️ Force Cloud Sync Now"):
     st.rerun()
 
 st.sidebar.caption("⚡ Fast Intraday | EMA20 ≤ 0.8% | TP1: 1.2% | TP2: 2.2% | SL: 1.2%")
-st.sidebar.caption("⏰ Max Hold: 6h (if TP1 not hit) | OKX Fee: 0.10%")
+st.sidebar.caption("💸 OKX Futures Fee: 0.10% (0.05% In + 0.05% Out)")
 
 swing_margin = st.sidebar.number_input("Margin / Trade ($):", min_value=1.0, value=5.0, step=0.5)
 swing_leverage = st.sidebar.slider("Leverage (x):", min_value=1, max_value=20, value=5)
@@ -364,9 +364,8 @@ if st.sidebar.button("🔄 Reset Portfolio"):
 # ==========================================
 # 6. محرك التحديث والرادار
 # ==========================================
-def update_active_trades(state, live_prices, cooldown_mins, default_margin, default_lev, max_hold_hours=6.0):
+def update_active_trades(state, live_prices, cooldown_mins, default_margin, default_lev):
     changed = False
-    now_ts = time.time()
 
     for sym, trade in list(state['active_trades'].items()):
         if sym not in live_prices or live_prices[sym] is None:
@@ -404,13 +403,8 @@ def update_active_trades(state, live_prices, cooldown_mins, default_margin, defa
                 trade['sl'] = trade['entry']
                 changed = True
 
-        # مؤقت الـ 6 ساعات يطبق فقط لو الصفقة لسه ما لمستش TP1
-        open_ts = trade.get('open_timestamp')
-        elapsed_hours = ((now_ts - open_ts) / 3600.0) if open_ts else 0.0
-        timed_out = (not trade.get('tp1_hit', False)) and (elapsed_hours >= max_hold_hours)
-
-        # TP2 أو SL أو انتهاء الـ 6 ساعات
-        if ((tp2_reached and price_pnl_pct > 0) or sl_hit or timed_out) and not trade.get('trade_closed', False):
+        # TP2 أو SL
+        if ((tp2_reached and price_pnl_pct > 0) or sl_hit) and not trade.get('trade_closed', False):
             trade['close_time_str'] = now_cairo().strftime('%Y-%m-%d %I:%M:%S %p')
 
             if tp2_reached and not sl_hit:
@@ -435,7 +429,7 @@ def update_active_trades(state, live_prices, cooldown_mins, default_margin, defa
                 trade['fixed_net_usd'] = total_net_usd
                 trade['fixed_roi_pct'] = (total_net_usd / margin) * 100.0
 
-            elif sl_hit:
+            else:
                 trade['fixed_close_price'] = trade['sl']
                 if trade.get('tp1_hit', False):
                     half_fee = (pos_size * 0.5) * OKX_ROUND_TRIP_FEE
@@ -453,22 +447,6 @@ def update_active_trades(state, live_prices, cooldown_mins, default_margin, defa
                     state['realized_pnl'] += total_net_usd
                     trade['close_reason'] = "🛑 Stop Loss Hit"
 
-                trade['fixed_net_usd'] = total_net_usd
-                trade['fixed_roi_pct'] = (total_net_usd / margin) * 100.0
-
-            else:
-                # إغلاق بسبب تجاوز 6 ساعات بدون تحقيق TP1 (بسعر السوق الحالي)
-                trade['fixed_close_price'] = live_price
-                if side == 'BUY':
-                    exit_pnl_pct = ((live_price - trade['entry']) / trade['entry']) * 100.0
-                else:
-                    exit_pnl_pct = ((trade['entry'] - live_price) / trade['entry']) * 100.0
-                gross_usd = pos_size * (exit_pnl_pct / 100.0)
-                fee_usd = pos_size * OKX_ROUND_TRIP_FEE
-                total_net_usd = gross_usd - fee_usd
-                state['realized_pnl'] += total_net_usd
-
-                trade['close_reason'] = f"⏰ Time Limit ({int(max_hold_hours)}h)"
                 trade['fixed_net_usd'] = total_net_usd
                 trade['fixed_roi_pct'] = (total_net_usd / margin) * 100.0
 
@@ -650,7 +628,7 @@ def scan_swing_mode(state, config, dfs_cache, margin, leverage):
 
     return radar_rows, changed
 
-def render_strategy_section(state, live_prices, radar_rows, cooldown_mins, default_margin, default_lev, max_hold_hours=6.0):
+def render_strategy_section(state, live_prices, radar_rows, cooldown_mins, default_margin, default_lev):
     st.markdown("### 🟢 Active Trades")
     if not state['active_trades']:
         st.info("No active trades right now. Scanning market for confirmed signals...")
@@ -674,17 +652,7 @@ def render_strategy_section(state, live_prices, radar_rows, cooldown_mins, defau
         pnl_color = "#00ff00" if display_usd >= 0 else "#ff4b4b"
         side_badge = "🟢 LONG" if side == 'BUY' else "🔴 SHORT"
         open_ts = trade.get('open_timestamp', time.time())
-        elapsed_sec = time.time() - open_ts
-        duration_str = format_duration(elapsed_sec) if trade.get('open_timestamp') else "N/A"
-
-        if not is_closed:
-            if trade.get('tp1_hit', False):
-                time_note = " (♾️ Risk-Free Ride to TP2)"
-            else:
-                rem_sec = max(0, (max_hold_hours * 3600) - elapsed_sec)
-                time_note = f" (⏰ {format_duration(rem_sec)} left before 6h exit)"
-        else:
-            time_note = ""
+        duration_str = format_duration(time.time() - open_ts) if trade.get('open_timestamp') else "N/A"
 
         if is_closed:
             header = f"🔴 CLOSED: {sym} | {side_badge} ({lev}x) | {trade.get('close_reason', 'Closed')} | Net: ${display_usd:+.2f} ({display_roi:+.1f}%)"
@@ -698,7 +666,7 @@ def render_strategy_section(state, live_prices, radar_rows, cooldown_mins, defau
             - **Side:** {side_badge} | **Margin:** ${margin:.2f} × **{lev}x** = **${pos_size:.2f}**
             - **Entry:** ${trade['entry']:.4f} | **{'Close' if is_closed else 'Live'}:** ${display_price:.4f}
             - **Net PnL (After Fees):** <span style='color:{pnl_color}'><b>${display_usd:+.2f} ({display_roi:+.1f}% ROI)</b></span>
-            - **🕒 Opened (Cairo):** {trade.get('open_time', 'N/A')} | **⏳ Duration:** {duration_str}{time_note}
+            - **🕒 Opened (Cairo):** {trade.get('open_time', 'N/A')} | **⏳ Duration:** {duration_str}
             - **🎯 TP1 (50%):** ${trade['tp1']:.4f} {tp1_tag}
             - **🚀 TP2 (50%):** ${trade['tp2']:.4f} {tp2_tag}
             - <span style='color:#ff4b4b'>**🛑 SL:** ${trade['sl']:.4f}</span>
@@ -762,8 +730,7 @@ FAST_INTRADAY_CONFIG = {
     'htf_min_tp2': 0.022, 'htf_max_tp2': 0.022,
     'htf_min_sl': 0.011, 'htf_max_sl': 0.012,
     'htf_label': "⚡ Fast Pro (1h)", 'ltf_label': "⚡ Fast Intraday (15m)",
-    'cooldown_mins': 60,
-    'max_hold_hours': 6.0
+    'cooldown_mins': 60
 }
 
 @st.fragment(run_every=15)
@@ -795,8 +762,7 @@ def live_dashboard():
         live_prices,
         FAST_INTRADAY_CONFIG['cooldown_mins'],
         swing_margin,
-        swing_leverage,
-        max_hold_hours=FAST_INTRADAY_CONFIG['max_hold_hours']
+        swing_leverage
     )
     classic_radar, c2 = scan_swing_mode(classic_state, FAST_INTRADAY_CONFIG, dfs_cache, swing_margin, swing_leverage)
 
@@ -830,8 +796,7 @@ def live_dashboard():
         classic_radar,
         FAST_INTRADAY_CONFIG['cooldown_mins'],
         swing_margin,
-        swing_leverage,
-        max_hold_hours=FAST_INTRADAY_CONFIG['max_hold_hours']
+        swing_leverage
     )
 
 live_dashboard()
