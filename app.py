@@ -237,7 +237,8 @@ def get_btc_regime(df_btc_1h):
 # ==========================================
 def evaluate_breakout_signal(df_15m, df_1h, btc_regime):
     """
-    الاستراتيجية 1: Volatility Breakout (Bollinger Squeeze <= 3.8% + Volume >= 1.3x)
+    الاستراتيجية 1: Volatility Breakout
+    مقارنة الإغلاق بحدود البولينجر للشمعة السابقة (-3) لمنع تمدد الباند مع شمعة الكسر
     """
     if df_15m is None or df_1h is None or len(df_15m) < 40 or len(df_1h) < 55:
         return 'NONE', 0.0, "⏳ Loading Data"
@@ -248,13 +249,15 @@ def evaluate_breakout_signal(df_15m, df_1h, btc_regime):
     l = float(df_15m['low'].iloc[-2])
     vol = float(df_15m['volume'].iloc[-2])
     vol_avg = float(df_15m['VOL_SMA20'].iloc[-2])
-    bb_up = float(df_15m['BB_UPPER'].iloc[-2])
-    bb_low = float(df_15m['BB_LOWER'].iloc[-2])
+
+    # حدود صندوق الانضغاط من الشمعة السابقة مباشرة (-3)
+    box_up = float(df_15m['BB_UPPER'].iloc[-3])
+    box_low = float(df_15m['BB_LOWER'].iloc[-3])
     rsi = float(df_15m['RSI'].iloc[-2])
 
     # فحص الانضغاط خلال آخر 6 شموع مغلقة قبل شمعة الكسر
-    recent_min_width = float(df_15m['BB_WIDTH'].iloc[-8:-2].min())
-    is_squeezed = recent_min_width <= 0.038  # عرض البولينجر <= 3.8%
+    recent_min_width = float(df_15m['BB_WIDTH'].iloc[-9:-2].min())
+    is_squeezed = recent_min_width <= 0.038
 
     vol_ratio = (vol / vol_avg) if vol_avg > 0 else 0.0
     candle_range = max(h - l, 1e-9)
@@ -266,23 +269,34 @@ def evaluate_breakout_signal(df_15m, df_1h, btc_regime):
     if not is_squeezed:
         return 'NONE', 0.0, f"😴 No Squeeze (BB {recent_min_width*100:.1f}% > 3.8%)"
 
-    # كسر صاعد مع فوليوم قوي
-    if c > bb_up and body_ratio >= 0.40 and vol_ratio >= 1.3 and 50 <= rsi <= 75:
+    if vol_ratio < 1.3:
+        return 'NONE', 0.0, f"👀 Squeezed ({recent_min_width*100:.1f}%) — Low Vol ({vol_ratio:.1f}x < 1.3x)"
+
+    # كسر صاعد لصندوق البولينجر مع فوليوم قوي
+    if c > box_up and c > o:
+        if body_ratio < 0.35:
+            return 'NONE', 0.0, f"🕯️ Weak Break Wick (Body {body_ratio*100:.0f}%)"
+        if not (46 <= rsi <= 76):
+            return 'NONE', 0.0, f"📊 RSI Out of Range ({rsi:.1f})"
         if h1_close <= h1_ema50:
             return 'NONE', 0.0, "🛡️ Blocked by 1H Downtrend"
         if btc_regime == 'BEARISH':
             return 'NONE', 0.0, "🛡️ Blocked by BTC Bearish"
         return 'BUY', vol_ratio, f"⚡ Breakout BUY (Vol {vol_ratio:.1f}x)"
 
-    # كسر هابط مع فوليوم قوي
-    if c < bb_low and body_ratio >= 0.40 and vol_ratio >= 1.3 and 25 <= rsi <= 50:
+    # كسر هابط لصندوق البولينجر مع فوليوم قوي
+    if c < box_low and c < o:
+        if body_ratio < 0.35:
+            return 'NONE', 0.0, f"🕯️ Weak Break Wick (Body {body_ratio*100:.0f}%)"
+        if not (24 <= rsi <= 54):
+            return 'NONE', 0.0, f"📊 RSI Out of Range ({rsi:.1f})"
         if h1_close >= h1_ema50:
             return 'NONE', 0.0, "🛡️ Blocked by 1H Uptrend"
         if btc_regime == 'BULLISH':
             return 'NONE', 0.0, "🛡️ Blocked by BTC Bullish"
         return 'SELL', vol_ratio, f"⚡ Breakout SELL (Vol {vol_ratio:.1f}x)"
 
-    return 'NONE', 0.0, f"👀 Squeezed ({recent_min_width*100:.1f}%) — Wait Break/Vol ({vol_ratio:.1f}x)"
+    return 'NONE', 0.0, f"👀 Vol Ready ({vol_ratio:.1f}x) — Inside Box (${box_low:.4f}–${box_up:.4f})"
 
 def evaluate_smc_signal(df_15m, df_1h, btc_regime):
     """
@@ -315,7 +329,6 @@ def evaluate_smc_signal(df_15m, df_1h, btc_regime):
     if h1_bull:
         if btc_regime == 'BEARISH':
             return 'NONE', 0.0, "🛡️ Blocked by BTC Bearish"
-        # كسر القاع كاذب (سحب سيولة) + إغلاق صاعد فوق القاع بذيل سفلي >= 30%
         if l < swing_low and c > swing_low and c > o and (lower_wick / candle_range) >= 0.30 and 32 <= rsi <= 66:
             wick_score = (lower_wick / candle_range) * 10.0
             return 'BUY', wick_score, "🎯 Liquidity Sweep BUY"
@@ -324,7 +337,6 @@ def evaluate_smc_signal(df_15m, df_1h, btc_regime):
     elif h1_bear:
         if btc_regime == 'BULLISH':
             return 'NONE', 0.0, "🛡️ Blocked by BTC Bullish"
-        # كسر القمة كاذب (سحب سيولة) + إغلاق هابط تحت القمة بذيل علوي >= 30%
         if h > swing_high and c < swing_high and c < o and (upper_wick / candle_range) >= 0.30 and 34 <= rsi <= 68:
             wick_score = (upper_wick / candle_range) * 10.0
             return 'SELL', wick_score, "🎯 Liquidity Sweep SELL"
