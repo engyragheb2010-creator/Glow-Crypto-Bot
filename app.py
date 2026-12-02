@@ -220,15 +220,15 @@ def fetch_ohlcv_df(symbol, timeframe, limit=120):
         return None
 
 def get_btc_regime(df_btc_1h):
-    """حارس البيتكوين: يمنع الشراء في الهبوط ويمنع البيع في الصعود"""
+    """حارس البيتكوين الذكي: يمنع الشراء فقط لو BTC تحت EMA20 و EMA50 معاً"""
     if df_btc_1h is None or len(df_btc_1h) < 55:
         return 'NEUTRAL', 0.0
     c = float(df_btc_1h['close'].iloc[-2])
     e20 = float(df_btc_1h['EMA20'].iloc[-2])
     e50 = float(df_btc_1h['EMA50'].iloc[-2])
-    if c > e50 and e20 > e50:
+    if c > e20 and c > e50:
         return 'BULLISH', c
-    elif c < e50 and e20 < e50:
+    elif c < e20 and c < e50:
         return 'BEARISH', c
     return 'NEUTRAL', c
 
@@ -665,7 +665,7 @@ def live_arena_dashboard():
     df_btc_1h = fetch_ohlcv_df('BTC/USDT', '1h', limit=80)
     btc_regime, btc_price = get_btc_regime(df_btc_1h)
     btc_badge = "🟢 BULLISH" if btc_regime == 'BULLISH' else ("🔴 BEARISH" if btc_regime == 'BEARISH' else "🟡 NEUTRAL")
-    st.info(f"🛡️ **BTC Market Guard (1H):** BTC is **{btc_badge}** (${btc_price:,.1f}) — Blocking counter-trend entries across both strategies.")
+    st.info(f"🛡️ **BTC Market Guard (1H):** BTC is **{btc_badge}** (${btc_price:,.1f}) — Blocking entries only when BTC is below/above both EMA20 & EMA50.")
 
     # جلب أسعار العملات المفتوحة في أي من الاستراتيجيتين
     needed_syms = set(bo_state['active_trades'].keys()) | set(smc_state['active_trades'].keys())
