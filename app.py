@@ -29,14 +29,14 @@ JSONBIN_API_KEY = "$2a$10$Y2gG93ZSPm0TetpeSZzUJOjJejPRL42P17olP0s3edOSXMlmWCkFi"
 # ==========================================
 # 2. إعدادات العملات والعمولة والذاكرة السحابية
 # ==========================================
-SYMBOLS = ['SUI/USDT', 'SOL/USDT', 'AVAX/USDT', 'NEAR/USDT', 'BNB/USDT', 'XRP/USDT']
+SYMBOLS = ['SUI/USDT', 'SOL/USDT', 'AVAX/USDT', 'NEAR/USDT', 'BNB/USDT', 'ETH/USDT']
 SYMBOL_PRIORITY = {
     'SUI/USDT': 6,
     'SOL/USDT': 5,
     'AVAX/USDT': 4,
     'NEAR/USDT': 3,
     'BNB/USDT': 2,
-    'XRP/USDT': 1
+    'ETH/USDT': 1
 }
 DATA_FILE = 'trades_data_arena.json'
 OKX_ROUND_TRIP_FEE = 0.001  # 0.05% دخول + 0.05% خروج
