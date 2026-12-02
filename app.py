@@ -120,7 +120,6 @@ def load_data():
             res = requests.get(url, headers=headers, timeout=15)
             if res.status_code == 200:
                 raw_rec = res.json().get("record", {})
-                # لو السحابة لسه شايلة بيانات النسخة القديمة (swing فقط) نبدأ الحلبة من الصفر
                 if 'breakout' not in raw_rec and 'smc' not in raw_rec:
                     cloud_data = get_default_data(20.0)
                 else:
@@ -238,7 +237,7 @@ def get_btc_regime(df_btc_1h):
 # ==========================================
 def evaluate_breakout_signal(df_15m, df_1h, btc_regime):
     """
-    الاستراتيجية 1: Volatility Breakout (Bollinger Squeeze + Volume Spike)
+    الاستراتيجية 1: Volatility Breakout (Bollinger Squeeze <= 3.8% + Volume >= 1.3x)
     """
     if df_15m is None or df_1h is None or len(df_15m) < 40 or len(df_1h) < 55:
         return 'NONE', 0.0, "⏳ Loading Data"
@@ -255,7 +254,7 @@ def evaluate_breakout_signal(df_15m, df_1h, btc_regime):
 
     # فحص الانضغاط خلال آخر 6 شموع مغلقة قبل شمعة الكسر
     recent_min_width = float(df_15m['BB_WIDTH'].iloc[-8:-2].min())
-    is_squeezed = recent_min_width <= 0.025  # عرض البولينجر <= 2.5%
+    is_squeezed = recent_min_width <= 0.038  # عرض البولينجر <= 3.8%
 
     vol_ratio = (vol / vol_avg) if vol_avg > 0 else 0.0
     candle_range = max(h - l, 1e-9)
@@ -265,10 +264,10 @@ def evaluate_breakout_signal(df_15m, df_1h, btc_regime):
     h1_ema50 = float(df_1h['EMA50'].iloc[-2])
 
     if not is_squeezed:
-        return 'NONE', 0.0, f"😴 No Squeeze (BB {recent_min_width*100:.1f}%)"
+        return 'NONE', 0.0, f"😴 No Squeeze (BB {recent_min_width*100:.1f}% > 3.8%)"
 
     # كسر صاعد مع فوليوم قوي
-    if c > bb_up and body_ratio >= 0.45 and vol_ratio >= 1.5 and 50 <= rsi <= 75:
+    if c > bb_up and body_ratio >= 0.40 and vol_ratio >= 1.3 and 50 <= rsi <= 75:
         if h1_close <= h1_ema50:
             return 'NONE', 0.0, "🛡️ Blocked by 1H Downtrend"
         if btc_regime == 'BEARISH':
@@ -276,7 +275,7 @@ def evaluate_breakout_signal(df_15m, df_1h, btc_regime):
         return 'BUY', vol_ratio, f"⚡ Breakout BUY (Vol {vol_ratio:.1f}x)"
 
     # كسر هابط مع فوليوم قوي
-    if c < bb_low and body_ratio >= 0.45 and vol_ratio >= 1.5 and 25 <= rsi <= 50:
+    if c < bb_low and body_ratio >= 0.40 and vol_ratio >= 1.3 and 25 <= rsi <= 50:
         if h1_close >= h1_ema50:
             return 'NONE', 0.0, "🛡️ Blocked by 1H Uptrend"
         if btc_regime == 'BULLISH':
@@ -287,7 +286,7 @@ def evaluate_breakout_signal(df_15m, df_1h, btc_regime):
 
 def evaluate_smc_signal(df_15m, df_1h, btc_regime):
     """
-    الاستراتيجية 2: SMC Liquidity Sweep + Rejection Candle
+    الاستراتيجية 2: SMC Liquidity Sweep (3-Hour Lookback + 30% Rejection Wick)
     """
     if df_15m is None or df_1h is None or len(df_15m) < 40 or len(df_1h) < 55:
         return 'NONE', 0.0, "⏳ Loading Data"
@@ -298,9 +297,9 @@ def evaluate_smc_signal(df_15m, df_1h, btc_regime):
     l = float(df_15m['low'].iloc[-2])
     rsi = float(df_15m['RSI'].iloc[-2])
 
-    # تحديد السيولة (أعلى قمة وأقل قاع لآخر 16 شمعة = 4 ساعات)
-    swing_low = float(df_15m['low'].iloc[-18:-2].min())
-    swing_high = float(df_15m['high'].iloc[-18:-2].max())
+    # تحديد السيولة (أعلى قمة وأقل قاع لآخر 12 شمعة = 3 ساعات)
+    swing_low = float(df_15m['low'].iloc[-14:-2].min())
+    swing_high = float(df_15m['high'].iloc[-14:-2].max())
 
     h1_close = float(df_1h['close'].iloc[-2])
     h1_ema20 = float(df_1h['EMA20'].iloc[-2])
@@ -316,8 +315,8 @@ def evaluate_smc_signal(df_15m, df_1h, btc_regime):
     if h1_bull:
         if btc_regime == 'BEARISH':
             return 'NONE', 0.0, "🛡️ Blocked by BTC Bearish"
-        # كسر القاع كاذب (سحب سيولة) + إغلاق صاعد فوق القاع بذيل سفلي قوي
-        if l < swing_low and c > swing_low and c > o and (lower_wick / candle_range) >= 0.38 and 32 <= rsi <= 66:
+        # كسر القاع كاذب (سحب سيولة) + إغلاق صاعد فوق القاع بذيل سفلي >= 30%
+        if l < swing_low and c > swing_low and c > o and (lower_wick / candle_range) >= 0.30 and 32 <= rsi <= 66:
             wick_score = (lower_wick / candle_range) * 10.0
             return 'BUY', wick_score, "🎯 Liquidity Sweep BUY"
         return 'NONE', 0.0, f"👀 1H Bull — Watching Sweep < ${swing_low:.4f}"
@@ -325,8 +324,8 @@ def evaluate_smc_signal(df_15m, df_1h, btc_regime):
     elif h1_bear:
         if btc_regime == 'BULLISH':
             return 'NONE', 0.0, "🛡️ Blocked by BTC Bullish"
-        # كسر القمة كاذب (سحب سيولة) + إغلاق هابط تحت القمة بذيل علوي قوي
-        if h > swing_high and c < swing_high and c < o and (upper_wick / candle_range) >= 0.38 and 34 <= rsi <= 68:
+        # كسر القمة كاذب (سحب سيولة) + إغلاق هابط تحت القمة بذيل علوي >= 30%
+        if h > swing_high and c < swing_high and c < o and (upper_wick / candle_range) >= 0.30 and 34 <= rsi <= 68:
             wick_score = (upper_wick / candle_range) * 10.0
             return 'SELL', wick_score, "🎯 Liquidity Sweep SELL"
         return 'NONE', 0.0, f"👀 1H Bear — Watching Sweep > ${swing_high:.4f}"
@@ -379,7 +378,7 @@ def update_strategy_trades(state, live_prices, default_margin, default_lev):
             tp_reached = live_price <= trade['tp']
             sl_hit = live_price >= trade['sl']
 
-        # تأمين الاستوب على نقطة الدخول + العمولة بمجرد الوصول لربح +1.1% (بدون بيع نص الكمية)
+        # تأمين الاستوب على نقطة الدخول + العمولة بمجرد الوصول لربح +1.1%
         if price_pnl_pct >= 1.10 and not trade.get('be_locked', False) and not tp_reached and not sl_hit:
             if side == 'BUY':
                 trade['sl'] = entry * 1.0012
