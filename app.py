@@ -20,8 +20,8 @@ def now_cairo():
 # ==========================================
 # 1. إعدادات الشاشة والربط السحابي (JSONBin)
 # ==========================================
-st.set_page_config(page_title="SMC vs Breakout Arena (5x)", layout="wide")
-st.title("⚔️ SMC Sniper Bot — Dual Strategy Arena (5x)")
+st.set_page_config(page_title="3-Strategy Crypto Arena (5x)", layout="wide")
+st.title("⚔️ SMC Sniper Bot — 3-Strategy Arena (5x)")
 
 JSONBIN_BIN_ID = "6b02bc93ffd5d16053d55d5d"
 JSONBIN_API_KEY = "$2a$10$Y2gG93ZSPm0TetpeSZzUJOjJejPRL42P17olP0s3edOSXMlmWCkFi"
@@ -38,6 +38,7 @@ SYMBOL_PRIORITY = {
     'BNB/USDT': 2,
     'ETH/USDT': 1
 }
+STRATEGY_KEYS = ['breakout', 'smc', 'range']
 DATA_FILE = 'trades_data_arena.json'
 OKX_ROUND_TRIP_FEE = 0.001  # 0.05% دخول + 0.05% خروج
 MAX_CONCURRENT_TRADES = 2   # حد أقصى صفقتين مفتوحين لكل استراتيجية
@@ -54,6 +55,7 @@ def get_default_data(start_balance=20.0):
     return {
         'breakout': get_default_strategy_state(start_balance),
         'smc': get_default_strategy_state(start_balance),
+        'range': get_default_strategy_state(start_balance),
         'last_updated': 0.0
     }
 
@@ -69,7 +71,7 @@ def normalize_data(raw_data):
         return default
     last_upd = float(raw_data.get('last_updated', 0.0) or 0.0)
     res = {'last_updated': last_upd}
-    for strat_key in ['breakout', 'smc']:
+    for strat_key in STRATEGY_KEYS:
         if strat_key in raw_data and isinstance(raw_data[strat_key], dict):
             st_obj = raw_data[strat_key]
             for field, val in get_default_strategy_state(20.0).items():
@@ -120,7 +122,7 @@ def load_data():
             res = requests.get(url, headers=headers, timeout=15)
             if res.status_code == 200:
                 raw_rec = res.json().get("record", {})
-                if 'breakout' not in raw_rec and 'smc' not in raw_rec:
+                if not any(k in raw_rec for k in STRATEGY_KEYS):
                     cloud_data = get_default_data(20.0)
                 else:
                     cloud_data = normalize_data(raw_rec)
@@ -233,12 +235,12 @@ def get_btc_regime(df_btc_1h):
     return 'NEUTRAL', c
 
 # ==========================================
-# 4. منطق الاستراتيجيتين (Breakout vs SMC)
+# 4. منطق الاستراتيجيات الثلاث
 # ==========================================
 def evaluate_breakout_signal(df_15m, df_1h, btc_regime):
     """
     الاستراتيجية 1: Volatility Breakout
-    مقارنة الإغلاق بحدود البولينجر للشمعة السابقة (-3) لمنع تمدد الباند مع شمعة الكسر
+    اختراق صندوق الانضغاط مع فوليوم قوي
     """
     if df_15m is None or df_1h is None or len(df_15m) < 40 or len(df_1h) < 55:
         return 'NONE', 0.0, "⏳ Loading Data"
@@ -250,12 +252,10 @@ def evaluate_breakout_signal(df_15m, df_1h, btc_regime):
     vol = float(df_15m['volume'].iloc[-2])
     vol_avg = float(df_15m['VOL_SMA20'].iloc[-2])
 
-    # حدود صندوق الانضغاط من الشمعة السابقة مباشرة (-3)
     box_up = float(df_15m['BB_UPPER'].iloc[-3])
     box_low = float(df_15m['BB_LOWER'].iloc[-3])
     rsi = float(df_15m['RSI'].iloc[-2])
 
-    # فحص الانضغاط خلال آخر 6 شموع مغلقة قبل شمعة الكسر
     recent_min_width = float(df_15m['BB_WIDTH'].iloc[-9:-2].min())
     is_squeezed = recent_min_width <= 0.038
 
@@ -272,7 +272,6 @@ def evaluate_breakout_signal(df_15m, df_1h, btc_regime):
     if vol_ratio < 1.3:
         return 'NONE', 0.0, f"👀 Squeezed ({recent_min_width*100:.1f}%) — Low Vol ({vol_ratio:.1f}x < 1.3x)"
 
-    # كسر صاعد لصندوق البولينجر مع فوليوم قوي
     if c > box_up and c > o:
         if body_ratio < 0.35:
             return 'NONE', 0.0, f"🕯️ Weak Break Wick (Body {body_ratio*100:.0f}%)"
@@ -284,7 +283,6 @@ def evaluate_breakout_signal(df_15m, df_1h, btc_regime):
             return 'NONE', 0.0, "🛡️ Blocked by BTC Bearish"
         return 'BUY', vol_ratio, f"⚡ Breakout BUY (Vol {vol_ratio:.1f}x)"
 
-    # كسر هابط لصندوق البولينجر مع فوليوم قوي
     if c < box_low and c < o:
         if body_ratio < 0.35:
             return 'NONE', 0.0, f"🕯️ Weak Break Wick (Body {body_ratio*100:.0f}%)"
@@ -300,7 +298,8 @@ def evaluate_breakout_signal(df_15m, df_1h, btc_regime):
 
 def evaluate_smc_signal(df_15m, df_1h, btc_regime):
     """
-    الاستراتيجية 2: SMC Liquidity Sweep (3-Hour Lookback + 30% Rejection Wick)
+    الاستراتيجية 2: SMC Liquidity Sweep
+    اصطياد سحب السيولة في اتجاه فريم الساعة
     """
     if df_15m is None or df_1h is None or len(df_15m) < 40 or len(df_1h) < 55:
         return 'NONE', 0.0, "⏳ Loading Data"
@@ -311,7 +310,6 @@ def evaluate_smc_signal(df_15m, df_1h, btc_regime):
     l = float(df_15m['low'].iloc[-2])
     rsi = float(df_15m['RSI'].iloc[-2])
 
-    # تحديد السيولة (أعلى قمة وأقل قاع لآخر 12 شمعة = 3 ساعات)
     swing_low = float(df_15m['low'].iloc[-14:-2].min())
     swing_high = float(df_15m['high'].iloc[-14:-2].max())
 
@@ -343,6 +341,61 @@ def evaluate_smc_signal(df_15m, df_1h, btc_regime):
         return 'NONE', 0.0, f"👀 1H Bear — Watching Sweep > ${swing_high:.4f}"
 
     return 'NONE', 0.0, "🔄 1H Neutral — Wait Clear Bias"
+
+def evaluate_range_signal(df_15m, df_1h, btc_regime):
+    """
+    الاستراتيجية 3: Range Reversion (BB + RSI Bounce)
+    تعمل حصرياً عندما يكون السوق عرضي على فريم الساعة (1H Neutral) وبفوليوم هادي
+    """
+    if df_15m is None or df_1h is None or len(df_15m) < 40 or len(df_1h) < 55:
+        return 'NONE', 0.0, "⏳ Loading Data"
+
+    h1_close = float(df_1h['close'].iloc[-2])
+    h1_ema20 = float(df_1h['EMA20'].iloc[-2])
+    h1_ema50 = float(df_1h['EMA50'].iloc[-2])
+
+    h1_bull = (h1_close > h1_ema50) and (h1_ema20 > h1_ema50)
+    h1_bear = (h1_close < h1_ema50) and (h1_ema20 < h1_ema50)
+
+    if h1_bull or h1_bear:
+        trend_txt = "1H Bull" if h1_bull else "1H Bear"
+        return 'NONE', 0.0, f"⏸️ Trending ({trend_txt}) — Range Mode Paused"
+
+    c = float(df_15m['close'].iloc[-2])
+    o = float(df_15m['open'].iloc[-2])
+    h = float(df_15m['high'].iloc[-2])
+    l = float(df_15m['low'].iloc[-2])
+    rsi = float(df_15m['RSI'].iloc[-2])
+
+    bb_up = float(df_15m['BB_UPPER'].iloc[-2])
+    bb_low = float(df_15m['BB_LOWER'].iloc[-2])
+    bb_width = float(df_15m['BB_WIDTH'].iloc[-2])
+
+    vol = float(df_15m['volume'].iloc[-2])
+    vol_avg = float(df_15m['VOL_SMA20'].iloc[-2])
+    vol_ratio = (vol / vol_avg) if vol_avg > 0 else 0.0
+
+    if vol_ratio > 1.25:
+        return 'NONE', 0.0, f"⚠️ High Vol Spike ({vol_ratio:.1f}x) — Avoid Fade"
+
+    if not (0.012 <= bb_width <= 0.045):
+        return 'NONE', 0.0, f"📏 Range Width Out ({bb_width*100:.1f}%)"
+
+    # شراء ارتدادي من الحد السفلي للقناة العرضية مع تشبع بيعي
+    if l <= (bb_low * 1.0015) and c > bb_low and c > o and rsi <= 36:
+        if btc_regime == 'BEARISH':
+            return 'NONE', 0.0, "🛡️ Blocked by BTC Bearish"
+        score = 50.0 - rsi
+        return 'BUY', score, f"🔄 Range Bounce BUY (RSI {rsi:.1f})"
+
+    # بيع ارتدادي من الحد العلوي للقناة العرضية مع تشبع شرائي
+    if h >= (bb_up * 0.9985) and c < bb_up and c < o and rsi >= 64:
+        if btc_regime == 'BULLISH':
+            return 'NONE', 0.0, "🛡️ Blocked by BTC Bullish"
+        score = rsi - 50.0
+        return 'SELL', score, f"🔄 Range Bounce SELL (RSI {rsi:.1f})"
+
+    return 'NONE', 0.0, f"👀 1H Neutral — Waiting Band Touch (${bb_low:.4f}–${bb_up:.4f})"
 
 # ==========================================
 # 5. دوال الإدارة والتحديث والإحصائيات
@@ -424,7 +477,7 @@ def update_strategy_trades(state, live_prices, default_margin, default_lev):
                     cooldown_mins = 60
                 else:
                     trade['close_reason'] = "🛑 Stop Loss Hit (-1.1%)"
-                    cooldown_mins = 240  # راحة 4 ساعات بعد الاستوب لوس
+                    cooldown_mins = 240
 
             state['realized_pnl'] += net_usd
             trade['fixed_close_price'] = close_p
@@ -456,9 +509,12 @@ def scan_strategy(state, strat_type, dfs_cache, btc_regime, margin, leverage):
         if strat_type == 'breakout':
             sig, score, raw_status = evaluate_breakout_signal(df_15m, df_1h, btc_regime)
             mode_label = "⚡ Volatility Breakout"
-        else:
+        elif strat_type == 'smc':
             sig, score, raw_status = evaluate_smc_signal(df_15m, df_1h, btc_regime)
             mode_label = "🎯 SMC Liquidity Sweep"
+        else:
+            sig, score, raw_status = evaluate_range_signal(df_15m, df_1h, btc_regime)
+            mode_label = "🔄 Range Reversion"
 
         if sym in state['active_trades']:
             t_obj = state['active_trades'][sym]
@@ -507,7 +563,6 @@ def scan_strategy(state, strat_type, dfs_cache, btc_regime, margin, leverage):
                 'rank': (score, SYMBOL_PRIORITY.get(sym, 0))
             })
 
-    # فتح الصفقات بحد أقصى صفقتين مفتوحين في نفس الوقت
     slots_left = max(0, MAX_CONCURRENT_TRADES - active_open)
     if candidates and slots_left > 0:
         candidates.sort(key=lambda x: x['rank'], reverse=True)
@@ -619,7 +674,7 @@ def render_arena_tab(state, strat_key, live_prices, radar_rows, default_margin, 
 # ==========================================
 # 6. الشريط الجانبي (Sidebar)
 # ==========================================
-st.sidebar.markdown("### ⚙️ Dual Arena Settings")
+st.sidebar.markdown("### ⚙️ 3-Strategy Arena Settings")
 if is_cloud_configured():
     if st.session_state.get('cloud_sync_error'):
         st.sidebar.warning(f"⚠️ Cloud Sync Issue: {st.session_state['cloud_sync_error']}")
@@ -631,7 +686,7 @@ if st.sidebar.button("☁️ Force Cloud Sync Now"):
     save_data()
     st.rerun()
 
-st.sidebar.caption("🎯 Target: +2.2% (+$0.52) | SL: -1.1% (-$0.30)")
+st.sidebar.caption("🎯 Target: +2.2% (+$0.53) | SL: -1.1% (-$0.30)")
 st.sidebar.caption("🛡️ Breakeven Lock at +1.1% | Max 2 Trades/Strategy")
 
 trade_margin = st.sidebar.number_input("Margin / Trade ($):", min_value=1.0, value=5.0, step=0.5)
@@ -640,14 +695,14 @@ trade_leverage = st.sidebar.slider("Leverage (x):", min_value=1, max_value=20, v
 st.sidebar.markdown("---")
 start_cap = st.sidebar.number_input("Starting Capital per Strategy ($):", min_value=5.0, value=20.0, step=1.0)
 
-if st.sidebar.button("🔄 Reset Both Strategies ($20 Each)"):
+if st.sidebar.button("🔄 Reset All 3 Strategies ($20 Each)"):
     st.session_state.bot_data = get_default_data(start_cap)
     save_data()
-    st.sidebar.success("Both strategies reset to equal starting capital!")
+    st.sidebar.success("All 3 strategies reset to equal starting capital!")
     st.rerun()
 
 # ==========================================
-# 7. لوحة التحكم الحية والمقارنة المباشرة
+# 7. لوحة التحكم الحية والمقارنة الثلاثية
 # ==========================================
 @st.fragment(run_every=15)
 def live_arena_dashboard():
@@ -660,15 +715,20 @@ def live_arena_dashboard():
 
     bo_state = st.session_state.bot_data['breakout']
     smc_state = st.session_state.bot_data['smc']
+    rng_state = st.session_state.bot_data['range']
 
     # جلب بيانات البيتكوين أولاً لحماية الاتجاه
     df_btc_1h = fetch_ohlcv_df('BTC/USDT', '1h', limit=80)
     btc_regime, btc_price = get_btc_regime(df_btc_1h)
     btc_badge = "🟢 BULLISH" if btc_regime == 'BULLISH' else ("🔴 BEARISH" if btc_regime == 'BEARISH' else "🟡 NEUTRAL")
-    st.info(f"🛡️ **BTC Market Guard (1H):** BTC is **{btc_badge}** (${btc_price:,.1f}) — Blocking entries only when BTC is below/above both EMA20 & EMA50.")
+    st.info(f"🛡️ **BTC Market Guard (1H):** BTC is **{btc_badge}** (${btc_price:,.1f}) — Blocking counter-trend entries across all 3 strategies.")
 
-    # جلب أسعار العملات المفتوحة في أي من الاستراتيجيتين
-    needed_syms = set(bo_state['active_trades'].keys()) | set(smc_state['active_trades'].keys())
+    # جلب أسعار العملات المفتوحة في أي من الاستراتيجيات الثلاث
+    needed_syms = (
+        set(bo_state['active_trades'].keys())
+        | set(smc_state['active_trades'].keys())
+        | set(rng_state['active_trades'].keys())
+    )
     live_prices = {}
     for sym in needed_syms:
         try:
@@ -676,7 +736,7 @@ def live_arena_dashboard():
         except Exception:
             pass
 
-    # جلب شموع العملات الـ 6 مرة واحدة ومشاركتها بين الاستراتيجيتين
+    # جلب شموع العملات الـ 6 مرة واحدة ومشاركتها بين الاستراتيجيات الثلاث
     dfs_cache = {}
     for sym in SYMBOLS:
         dfs_cache[(sym, '15m')] = fetch_ohlcv_df(sym, '15m', limit=80)
@@ -684,56 +744,77 @@ def live_arena_dashboard():
 
     c1 = update_strategy_trades(bo_state, live_prices, trade_margin, trade_leverage)
     c2 = update_strategy_trades(smc_state, live_prices, trade_margin, trade_leverage)
+    c3 = update_strategy_trades(rng_state, live_prices, trade_margin, trade_leverage)
 
-    bo_radar, c3 = scan_strategy(bo_state, 'breakout', dfs_cache, btc_regime, trade_margin, trade_leverage)
-    smc_radar, c4 = scan_strategy(smc_state, 'smc', dfs_cache, btc_regime, trade_margin, trade_leverage)
+    bo_radar, c4 = scan_strategy(bo_state, 'breakout', dfs_cache, btc_regime, trade_margin, trade_leverage)
+    smc_radar, c5 = scan_strategy(smc_state, 'smc', dfs_cache, btc_regime, trade_margin, trade_leverage)
+    rng_radar, c6 = scan_strategy(rng_state, 'range', dfs_cache, btc_regime, trade_margin, trade_leverage)
 
-    if c1 or c2 or c3 or c4:
+    if c1 or c2 or c3 or c4 or c5 or c6:
         save_data()
 
     # حساب إحصائيات المقارنة
     bo_tot, bo_win, bo_loss, bo_wr, bo_act = calc_stats(bo_state)
     smc_tot, smc_win, smc_loss, smc_wr, smc_act = calc_stats(smc_state)
+    rng_tot, rng_win, rng_loss, rng_wr, rng_act = calc_stats(rng_state)
 
     bo_bal = bo_state['realized_pnl']
     smc_bal = smc_state['realized_pnl']
+    rng_bal = rng_state['realized_pnl']
+
     bo_net = bo_bal - start_cap
     smc_net = smc_bal - start_cap
+    rng_net = rng_bal - start_cap
 
-    bo_crown = " 🏆 Leading" if bo_bal > smc_bal else ""
-    smc_crown = " 🏆 Leading" if smc_bal > bo_bal else ""
+    max_bal = max(bo_bal, smc_bal, rng_bal)
+    bo_crown = " 🏆 Leading" if (bo_bal == max_bal and bo_bal > start_cap) else ""
+    smc_crown = " 🏆 Leading" if (smc_bal == max_bal and smc_bal > start_cap) else ""
+    rng_crown = " 🏆 Leading" if (rng_bal == max_bal and rng_bal > start_cap) else ""
 
     # بطاقة المقارنة المباشرة في الأعلى
-    st.markdown("### 📊 Live Head-to-Head Scoreboard")
-    c_left, c_right = st.columns(2)
-    with c_left:
+    st.markdown("### 📊 Live 3-Way Scoreboard")
+    col1, col2, col3 = st.columns(3)
+    with col1:
         b_col = "#00ff00" if bo_net >= 0 else "#ff4b4b"
         st.markdown(
-            f"<div style='padding:16px; border-radius:10px; background-color:#1e2129; color:#ffffff; border-left: 5px solid #f39c12;'>"
-            f"<b style='font-size:16px;'>⚡ 1. Volatility Breakout{bo_crown}</b><br>"
-            f"<span style='font-size:28px; color:{b_col}; font-weight:bold;'>${bo_bal:.2f}</span> "
-            f"<span style='color:{b_col}; font-size:15px;'>({bo_net:+.2f}$)</span><br>"
-            f"<span style='color:#e2e8f0; font-size:13px;'>Active: <b>{bo_act}/{MAX_CONCURRENT_TRADES}</b> | Closed: <b>{bo_tot}</b> ({bo_win}W / {bo_loss}L) | Win Rate: <b>{bo_wr:.1f}%</b></span>"
+            f"<div style='padding:14px; border-radius:10px; background-color:#1e2129; color:#ffffff; border-left: 5px solid #f39c12;'>"
+            f"<b style='font-size:15px;'>⚡ 1. Volatility Breakout{bo_crown}</b><br>"
+            f"<span style='font-size:26px; color:{b_col}; font-weight:bold;'>${bo_bal:.2f}</span> "
+            f"<span style='color:{b_col}; font-size:14px;'>({bo_net:+.2f}$)</span><br>"
+            f"<span style='color:#e2e8f0; font-size:12px;'>Active: <b>{bo_act}/{MAX_CONCURRENT_TRADES}</b> | Closed: <b>{bo_tot}</b> ({bo_win}W / {bo_loss}L) | WR: <b>{bo_wr:.0f}%</b></span>"
             f"</div>",
             unsafe_allow_html=True
         )
 
-    with c_right:
+    with col2:
         s_col = "#00ff00" if smc_net >= 0 else "#ff4b4b"
         st.markdown(
-            f"<div style='padding:16px; border-radius:10px; background-color:#1e2129; color:#ffffff; border-left: 5px solid #3498db;'>"
-            f"<b style='font-size:16px;'>🎯 2. SMC Liquidity Sweep{smc_crown}</b><br>"
-            f"<span style='font-size:28px; color:{s_col}; font-weight:bold;'>${smc_bal:.2f}</span> "
-            f"<span style='color:{s_col}; font-size:15px;'>({smc_net:+.2f}$)</span><br>"
-            f"<span style='color:#e2e8f0; font-size:13px;'>Active: <b>{smc_act}/{MAX_CONCURRENT_TRADES}</b> | Closed: <b>{smc_tot}</b> ({smc_win}W / {smc_loss}L) | Win Rate: <b>{smc_wr:.1f}%</b></span>"
+            f"<div style='padding:14px; border-radius:10px; background-color:#1e2129; color:#ffffff; border-left: 5px solid #3498db;'>"
+            f"<b style='font-size:15px;'>🎯 2. SMC Liquidity Sweep{smc_crown}</b><br>"
+            f"<span style='font-size:26px; color:{s_col}; font-weight:bold;'>${smc_bal:.2f}</span> "
+            f"<span style='color:{s_col}; font-size:14px;'>({smc_net:+.2f}$)</span><br>"
+            f"<span style='color:#e2e8f0; font-size:12px;'>Active: <b>{smc_act}/{MAX_CONCURRENT_TRADES}</b> | Closed: <b>{smc_tot}</b> ({smc_win}W / {smc_loss}L) | WR: <b>{smc_wr:.0f}%</b></span>"
+            f"</div>",
+            unsafe_allow_html=True
+        )
+
+    with col3:
+        r_col = "#00ff00" if rng_net >= 0 else "#ff4b4b"
+        st.markdown(
+            f"<div style='padding:14px; border-radius:10px; background-color:#1e2129; color:#ffffff; border-left: 5px solid #9b59b6;'>"
+            f"<b style='font-size:15px;'>🔄 3. Range Reversion{rng_crown}</b><br>"
+            f"<span style='font-size:26px; color:{r_col}; font-weight:bold;'>${rng_bal:.2f}</span> "
+            f"<span style='color:{r_col}; font-size:14px;'>({rng_net:+.2f}$)</span><br>"
+            f"<span style='color:#e2e8f0; font-size:12px;'>Active: <b>{rng_act}/{MAX_CONCURRENT_TRADES}</b> | Closed: <b>{rng_tot}</b> ({rng_win}W / {rng_loss}L) | WR: <b>{rng_wr:.0f}%</b></span>"
             f"</div>",
             unsafe_allow_html=True
         )
 
     st.markdown("---")
-    tab1, tab2 = st.tabs([
+    tab1, tab2, tab3 = st.tabs([
         f"⚡ Volatility Breakout (${bo_bal:.2f})",
-        f"🎯 SMC Liquidity Sweep (${smc_bal:.2f})"
+        f"🎯 SMC Liquidity Sweep (${smc_bal:.2f})",
+        f"🔄 Range Reversion (${rng_bal:.2f})"
     ])
 
     with tab1:
@@ -741,5 +822,8 @@ def live_arena_dashboard():
 
     with tab2:
         render_arena_tab(smc_state, 'smc', live_prices, smc_radar, trade_margin, trade_leverage)
+
+    with tab3:
+        render_arena_tab(rng_state, 'range', live_prices, rng_radar, trade_margin, trade_leverage)
 
 live_arena_dashboard()
