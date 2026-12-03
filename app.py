@@ -378,7 +378,7 @@ def evaluate_range_signal(df_15m, df_1h, btc_regime):
     if vol_ratio > 1.25:
         return 'NONE', 0.0, f"⚠️ High Vol Spike ({vol_ratio:.1f}x) — Avoid Fade"
 
-    if not (0.012 <= bb_width <= 0.045):
+    if not (0.012 <= bb_width <= 0.075):
         return 'NONE', 0.0, f"📏 Range Width Out ({bb_width*100:.1f}%)"
 
     # شراء ارتدادي من الحد السفلي للقناة العرضية مع تشبع بيعي
@@ -827,3 +827,4 @@ def live_arena_dashboard():
         render_arena_tab(rng_state, 'range', live_prices, rng_radar, trade_margin, trade_leverage)
 
 live_arena_dashboard()
+                      
