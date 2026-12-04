@@ -235,12 +235,12 @@ def get_btc_regime(df_btc_1h):
     return 'NEUTRAL', c
 
 # ==========================================
-# 4. منطق الاستراتيجيات الثلاث
+# 4. منطق الاستراتيجيات الثلاث (مع فلتر الزخم والجسم)
 # ==========================================
 def evaluate_breakout_signal(df_15m, df_1h, btc_regime):
     """
     الاستراتيجية 1: Volatility Breakout
-    اختراق صندوق الانضغاط مع فوليوم قوي
+    اختراق صندوق الانضغاط مع فوليوم قوي وجسم شمعة واضح
     """
     if df_15m is None or df_1h is None or len(df_15m) < 40 or len(df_1h) < 55:
         return 'NONE', 0.0, "⏳ Loading Data"
@@ -273,33 +273,35 @@ def evaluate_breakout_signal(df_15m, df_1h, btc_regime):
         return 'NONE', 0.0, f"👀 Squeezed ({recent_min_width*100:.1f}%) — Low Vol ({vol_ratio:.1f}x < 1.3x)"
 
     if c > box_up and c > o:
-        if body_ratio < 0.35:
-            return 'NONE', 0.0, f"🕯️ Weak Break Wick (Body {body_ratio*100:.0f}%)"
+        if body_ratio < 0.45:
+            return 'NONE', 0.0, f"🕯️ Weak Break Body ({body_ratio*100:.0f}% < 45%)"
         if not (46 <= rsi <= 76):
             return 'NONE', 0.0, f"📊 RSI Out of Range ({rsi:.1f})"
         if h1_close <= h1_ema50:
             return 'NONE', 0.0, "🛡️ Blocked by 1H Downtrend"
         if btc_regime == 'BEARISH':
             return 'NONE', 0.0, "🛡️ Blocked by BTC Bearish"
-        return 'BUY', vol_ratio, f"⚡ Breakout BUY (Vol {vol_ratio:.1f}x)"
+        score = vol_ratio + body_ratio
+        return 'BUY', score, f"⚡ Breakout BUY (Vol {vol_ratio:.1f}x | Body {body_ratio*100:.0f}%)"
 
     if c < box_low and c < o:
-        if body_ratio < 0.35:
-            return 'NONE', 0.0, f"🕯️ Weak Break Wick (Body {body_ratio*100:.0f}%)"
+        if body_ratio < 0.45:
+            return 'NONE', 0.0, f"🕯️ Weak Break Body ({body_ratio*100:.0f}% < 45%)"
         if not (24 <= rsi <= 54):
             return 'NONE', 0.0, f"📊 RSI Out of Range ({rsi:.1f})"
         if h1_close >= h1_ema50:
             return 'NONE', 0.0, "🛡️ Blocked by 1H Uptrend"
         if btc_regime == 'BULLISH':
             return 'NONE', 0.0, "🛡️ Blocked by BTC Bullish"
-        return 'SELL', vol_ratio, f"⚡ Breakout SELL (Vol {vol_ratio:.1f}x)"
+        score = vol_ratio + body_ratio
+        return 'SELL', score, f"⚡ Breakout SELL (Vol {vol_ratio:.1f}x | Body {body_ratio*100:.0f}%)"
 
     return 'NONE', 0.0, f"👀 Vol Ready ({vol_ratio:.1f}x) — Inside Box (${box_low:.4f}–${box_up:.4f})"
 
 def evaluate_smc_signal(df_15m, df_1h, btc_regime):
     """
     الاستراتيجية 2: SMC Liquidity Sweep
-    اصطياد سحب السيولة في اتجاه فريم الساعة
+    اصطياد سحب السيولة في اتجاه فريم الساعة مع تأكيد قوة الجسم والارتداد
     """
     if df_15m is None or df_1h is None or len(df_15m) < 40 or len(df_1h) < 55:
         return 'NONE', 0.0, "⏳ Loading Data"
@@ -321,23 +323,24 @@ def evaluate_smc_signal(df_15m, df_1h, btc_regime):
     h1_bear = (h1_close < h1_ema50) and (h1_ema20 < h1_ema50)
 
     candle_range = max(h - l, 1e-9)
+    body_ratio = abs(c - o) / candle_range
     lower_wick = min(o, c) - l
     upper_wick = h - max(o, c)
 
     if h1_bull:
         if btc_regime == 'BEARISH':
             return 'NONE', 0.0, "🛡️ Blocked by BTC Bearish"
-        if l < swing_low and c > swing_low and c > o and (lower_wick / candle_range) >= 0.30 and 32 <= rsi <= 66:
-            wick_score = (lower_wick / candle_range) * 10.0
-            return 'BUY', wick_score, "🎯 Liquidity Sweep BUY"
+        if l < swing_low and c > swing_low and c > o and (lower_wick / candle_range) >= 0.30 and body_ratio >= 0.30 and 32 <= rsi <= 66:
+            wick_score = ((lower_wick / candle_range) * 10.0) + body_ratio
+            return 'BUY', wick_score, f"🎯 Liquidity Sweep BUY (Body {body_ratio*100:.0f}%)"
         return 'NONE', 0.0, f"👀 1H Bull — Watching Sweep < ${swing_low:.4f}"
 
     elif h1_bear:
         if btc_regime == 'BULLISH':
             return 'NONE', 0.0, "🛡️ Blocked by BTC Bullish"
-        if h > swing_high and c < swing_high and c < o and (upper_wick / candle_range) >= 0.30 and 34 <= rsi <= 68:
-            wick_score = (upper_wick / candle_range) * 10.0
-            return 'SELL', wick_score, "🎯 Liquidity Sweep SELL"
+        if h > swing_high and c < swing_high and c < o and (upper_wick / candle_range) >= 0.30 and body_ratio >= 0.30 and 34 <= rsi <= 68:
+            wick_score = ((upper_wick / candle_range) * 10.0) + body_ratio
+            return 'SELL', wick_score, f"🎯 Liquidity Sweep SELL (Body {body_ratio*100:.0f}%)"
         return 'NONE', 0.0, f"👀 1H Bear — Watching Sweep > ${swing_high:.4f}"
 
     return 'NONE', 0.0, "🔄 1H Neutral — Wait Clear Bias"
@@ -345,7 +348,7 @@ def evaluate_smc_signal(df_15m, df_1h, btc_regime):
 def evaluate_range_signal(df_15m, df_1h, btc_regime):
     """
     الاستراتيجية 3: Range Reversion (BB + RSI Bounce)
-    تعمل حصرياً عندما يكون السوق عرضي على فريم الساعة (1H Neutral) وبفوليوم هادي
+    تعمل حصرياً عندما يكون السوق عرضي على فريم الساعة (1H Neutral) وبفوليوم هادي وجسم ارتداد واضح
     """
     if df_15m is None or df_1h is None or len(df_15m) < 40 or len(df_1h) < 55:
         return 'NONE', 0.0, "⏳ Loading Data"
@@ -375,25 +378,28 @@ def evaluate_range_signal(df_15m, df_1h, btc_regime):
     vol_avg = float(df_15m['VOL_SMA20'].iloc[-2])
     vol_ratio = (vol / vol_avg) if vol_avg > 0 else 0.0
 
+    candle_range = max(h - l, 1e-9)
+    body_ratio = abs(c - o) / candle_range
+
     if vol_ratio > 1.25:
         return 'NONE', 0.0, f"⚠️ High Vol Spike ({vol_ratio:.1f}x) — Avoid Fade"
 
     if not (0.012 <= bb_width <= 0.075):
         return 'NONE', 0.0, f"📏 Range Width Out ({bb_width*100:.1f}%)"
 
-    # شراء ارتدادي من الحد السفلي للقناة العرضية مع تشبع بيعي
-    if l <= (bb_low * 1.0015) and c > bb_low and c > o and rsi <= 36:
+    # شراء ارتدادي من الحد السفلي للقناة العرضية مع تشبع بيعي وجسم شمعة واضح
+    if l <= (bb_low * 1.0015) and c > bb_low and c > o and body_ratio >= 0.30 and rsi <= 36:
         if btc_regime == 'BEARISH':
             return 'NONE', 0.0, "🛡️ Blocked by BTC Bearish"
-        score = 50.0 - rsi
-        return 'BUY', score, f"🔄 Range Bounce BUY (RSI {rsi:.1f})"
+        score = (50.0 - rsi) + body_ratio
+        return 'BUY', score, f"🔄 Range Bounce BUY (RSI {rsi:.1f} | Body {body_ratio*100:.0f}%)"
 
-    # بيع ارتدادي من الحد العلوي للقناة العرضية مع تشبع شرائي
-    if h >= (bb_up * 0.9985) and c < bb_up and c < o and rsi >= 64:
+    # بيع ارتدادي من الحد العلوي للقناة العرضية مع تشبع شرائي وجسم شمعة واضح
+    if h >= (bb_up * 0.9985) and c < bb_up and c < o and body_ratio >= 0.30 and rsi >= 64:
         if btc_regime == 'BULLISH':
             return 'NONE', 0.0, "🛡️ Blocked by BTC Bullish"
-        score = rsi - 50.0
-        return 'SELL', score, f"🔄 Range Bounce SELL (RSI {rsi:.1f})"
+        score = (rsi - 50.0) + body_ratio
+        return 'SELL', score, f"🔄 Range Bounce SELL (RSI {rsi:.1f} | Body {body_ratio*100:.0f}%)"
 
     return 'NONE', 0.0, f"👀 1H Neutral — Waiting Band Touch (${bb_low:.4f}–${bb_up:.4f})"
 
@@ -827,4 +833,3 @@ def live_arena_dashboard():
         render_arena_tab(rng_state, 'range', live_prices, rng_radar, trade_margin, trade_leverage)
 
 live_arena_dashboard()
-                      
