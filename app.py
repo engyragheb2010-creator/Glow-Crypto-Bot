@@ -20,8 +20,8 @@ def now_cairo():
 # ==========================================
 # 1. إعدادات الشاشة والربط السحابي (JSONBin)
 # ==========================================
-st.set_page_config(page_title="3-Strategy Crypto Arena (5x)", layout="wide")
-st.title("⚔️ SMC Sniper Bot — 3-Strategy Arena (5x)")
+st.set_page_config(page_title="4-Strategy Crypto Arena (5x)", layout="wide")
+st.title("⚔️ SMC Sniper Bot — 4-Strategy Arena (5x)")
 
 JSONBIN_BIN_ID = "6b02bc93ffd5d16053d55d5d"
 JSONBIN_API_KEY = "$2a$10$Y2gG93ZSPm0TetpeSZzUJOjJejPRL42P17olP0s3edOSXMlmWCkFi"
@@ -38,7 +38,7 @@ SYMBOL_PRIORITY = {
     'BNB/USDT': 2,
     'ETH/USDT': 1
 }
-STRATEGY_KEYS = ['breakout', 'smc', 'range']
+STRATEGY_KEYS = ['breakout', 'smc', 'range', 'pullback']
 DATA_FILE = 'trades_data_arena.json'
 OKX_ROUND_TRIP_FEE = 0.001  # 0.05% دخول + 0.05% خروج
 MAX_CONCURRENT_TRADES = 2   # حد أقصى صفقتين مفتوحين لكل استراتيجية
@@ -56,6 +56,7 @@ def get_default_data(start_balance=20.0):
         'breakout': get_default_strategy_state(start_balance),
         'smc': get_default_strategy_state(start_balance),
         'range': get_default_strategy_state(start_balance),
+        'pullback': get_default_strategy_state(start_balance),
         'last_updated': 0.0
     }
 
@@ -235,7 +236,7 @@ def get_btc_regime(df_btc_1h):
     return 'NEUTRAL', c
 
 # ==========================================
-# 4. منطق الاستراتيجيات الثلاث (مع فلتر الزخم والجسم)
+# 4. منطق الاستراتيجيات الأربع
 # ==========================================
 def evaluate_breakout_signal(df_15m, df_1h, btc_regime):
     """
@@ -403,6 +404,54 @@ def evaluate_range_signal(df_15m, df_1h, btc_regime):
 
     return 'NONE', 0.0, f"👀 1H Neutral — Waiting Band Touch (${bb_low:.4f}–${bb_up:.4f})"
 
+def evaluate_pullback_signal(df_15m, df_1h, btc_regime):
+    """
+    الاستراتيجية 4: Trend Pullback (EMA20 Bounce in Trend)
+    دخول مع ترند فريم الساعة بعد تصحيح هادي يلمس EMA20 على 15m مع تأكيد شمعة ارتداد
+    """
+    if df_15m is None or df_1h is None or len(df_15m) < 40 or len(df_1h) < 55:
+        return 'NONE', 0.0, "⏳ Loading Data"
+
+    h1_close = float(df_1h['close'].iloc[-2])
+    h1_ema20 = float(df_1h['EMA20'].iloc[-2])
+    h1_ema50 = float(df_1h['EMA50'].iloc[-2])
+
+    h1_bull = (h1_close > h1_ema50) and (h1_ema20 > h1_ema50)
+    h1_bear = (h1_close < h1_ema50) and (h1_ema20 < h1_ema50)
+
+    if not h1_bull and not h1_bear:
+        return 'NONE', 0.0, "🔄 1H Sideways — Waiting Trend Pullback"
+
+    c = float(df_15m['close'].iloc[-2])
+    o = float(df_15m['open'].iloc[-2])
+    h = float(df_15m['high'].iloc[-2])
+    l = float(df_15m['low'].iloc[-2])
+    ema20 = float(df_15m['EMA20'].iloc[-2])
+    rsi = float(df_15m['RSI'].iloc[-2])
+
+    candle_range = max(h - l, 1e-9)
+    body_ratio = abs(c - o) / candle_range
+
+    if h1_bull:
+        if btc_regime == 'BEARISH':
+            return 'NONE', 0.0, "🛡️ Blocked by BTC Bearish"
+        touched_ema = l <= (ema20 * 1.0025) and c > ema20
+        if touched_ema and c > o and body_ratio >= 0.30 and 40 <= rsi <= 62:
+            score = (65.0 - abs(rsi - 50.0)) + body_ratio
+            return 'BUY', score, f"📈 EMA20 Pullback BUY (RSI {rsi:.1f} | Body {body_ratio*100:.0f}%)"
+        return 'NONE', 0.0, f"👀 1H Bull — Watching Pullback ~ ${ema20:.4f}"
+
+    if h1_bear:
+        if btc_regime == 'BULLISH':
+            return 'NONE', 0.0, "🛡️ Blocked by BTC Bullish"
+        touched_ema = h >= (ema20 * 0.9975) and c < ema20
+        if touched_ema and c < o and body_ratio >= 0.30 and 38 <= rsi <= 60:
+            score = (65.0 - abs(rsi - 50.0)) + body_ratio
+            return 'SELL', score, f"📉 EMA20 Pullback SELL (RSI {rsi:.1f} | Body {body_ratio*100:.0f}%)"
+        return 'NONE', 0.0, f"👀 1H Bear — Watching Pullback ~ ${ema20:.4f}"
+
+    return 'NONE', 0.0, "⏳ Waiting Pullback"
+
 # ==========================================
 # 5. دوال الإدارة والتحديث والإحصائيات
 # ==========================================
@@ -518,9 +567,12 @@ def scan_strategy(state, strat_type, dfs_cache, btc_regime, margin, leverage):
         elif strat_type == 'smc':
             sig, score, raw_status = evaluate_smc_signal(df_15m, df_1h, btc_regime)
             mode_label = "🎯 SMC Liquidity Sweep"
-        else:
+        elif strat_type == 'range':
             sig, score, raw_status = evaluate_range_signal(df_15m, df_1h, btc_regime)
             mode_label = "🔄 Range Reversion"
+        else:
+            sig, score, raw_status = evaluate_pullback_signal(df_15m, df_1h, btc_regime)
+            mode_label = "📈 Trend Pullback"
 
         if sym in state['active_trades']:
             t_obj = state['active_trades'][sym]
@@ -680,7 +732,7 @@ def render_arena_tab(state, strat_key, live_prices, radar_rows, default_margin, 
 # ==========================================
 # 6. الشريط الجانبي (Sidebar)
 # ==========================================
-st.sidebar.markdown("### ⚙️ 3-Strategy Arena Settings")
+st.sidebar.markdown("### ⚙️ 4-Strategy Arena Settings")
 if is_cloud_configured():
     if st.session_state.get('cloud_sync_error'):
         st.sidebar.warning(f"⚠️ Cloud Sync Issue: {st.session_state['cloud_sync_error']}")
@@ -701,14 +753,14 @@ trade_leverage = st.sidebar.slider("Leverage (x):", min_value=1, max_value=20, v
 st.sidebar.markdown("---")
 start_cap = st.sidebar.number_input("Starting Capital per Strategy ($):", min_value=5.0, value=20.0, step=1.0)
 
-if st.sidebar.button("🔄 Reset All 3 Strategies ($20 Each)"):
+if st.sidebar.button("🔄 Reset All 4 Strategies ($20 Each)"):
     st.session_state.bot_data = get_default_data(start_cap)
     save_data()
-    st.sidebar.success("All 3 strategies reset to equal starting capital!")
+    st.sidebar.success("All 4 strategies reset to equal starting capital!")
     st.rerun()
 
 # ==========================================
-# 7. لوحة التحكم الحية والمقارنة الثلاثية
+# 7. لوحة التحكم الحية والمقارنة الرباعية
 # ==========================================
 @st.fragment(run_every=15)
 def live_arena_dashboard():
@@ -722,18 +774,20 @@ def live_arena_dashboard():
     bo_state = st.session_state.bot_data['breakout']
     smc_state = st.session_state.bot_data['smc']
     rng_state = st.session_state.bot_data['range']
+    pb_state = st.session_state.bot_data['pullback']
 
     # جلب بيانات البيتكوين أولاً لحماية الاتجاه
     df_btc_1h = fetch_ohlcv_df('BTC/USDT', '1h', limit=80)
     btc_regime, btc_price = get_btc_regime(df_btc_1h)
     btc_badge = "🟢 BULLISH" if btc_regime == 'BULLISH' else ("🔴 BEARISH" if btc_regime == 'BEARISH' else "🟡 NEUTRAL")
-    st.info(f"🛡️ **BTC Market Guard (1H):** BTC is **{btc_badge}** (${btc_price:,.1f}) — Blocking counter-trend entries across all 3 strategies.")
+    st.info(f"🛡️ **BTC Market Guard (1H):** BTC is **{btc_badge}** (${btc_price:,.1f}) — Blocking counter-trend entries across all 4 strategies.")
 
-    # جلب أسعار العملات المفتوحة في أي من الاستراتيجيات الثلاث
+    # جلب أسعار العملات المفتوحة في أي من الاستراتيجيات الأربع
     needed_syms = (
         set(bo_state['active_trades'].keys())
         | set(smc_state['active_trades'].keys())
         | set(rng_state['active_trades'].keys())
+        | set(pb_state['active_trades'].keys())
     )
     live_prices = {}
     for sym in needed_syms:
@@ -742,7 +796,7 @@ def live_arena_dashboard():
         except Exception:
             pass
 
-    # جلب شموع العملات الـ 6 مرة واحدة ومشاركتها بين الاستراتيجيات الثلاث
+    # جلب شموع العملات الـ 6 مرة واحدة ومشاركتها بين الاستراتيجيات الأربع
     dfs_cache = {}
     for sym in SYMBOLS:
         dfs_cache[(sym, '15m')] = fetch_ohlcv_df(sym, '15m', limit=80)
@@ -751,35 +805,41 @@ def live_arena_dashboard():
     c1 = update_strategy_trades(bo_state, live_prices, trade_margin, trade_leverage)
     c2 = update_strategy_trades(smc_state, live_prices, trade_margin, trade_leverage)
     c3 = update_strategy_trades(rng_state, live_prices, trade_margin, trade_leverage)
+    c4 = update_strategy_trades(pb_state, live_prices, trade_margin, trade_leverage)
 
-    bo_radar, c4 = scan_strategy(bo_state, 'breakout', dfs_cache, btc_regime, trade_margin, trade_leverage)
-    smc_radar, c5 = scan_strategy(smc_state, 'smc', dfs_cache, btc_regime, trade_margin, trade_leverage)
-    rng_radar, c6 = scan_strategy(rng_state, 'range', dfs_cache, btc_regime, trade_margin, trade_leverage)
+    bo_radar, c5 = scan_strategy(bo_state, 'breakout', dfs_cache, btc_regime, trade_margin, trade_leverage)
+    smc_radar, c6 = scan_strategy(smc_state, 'smc', dfs_cache, btc_regime, trade_margin, trade_leverage)
+    rng_radar, c7 = scan_strategy(rng_state, 'range', dfs_cache, btc_regime, trade_margin, trade_leverage)
+    pb_radar, c8 = scan_strategy(pb_state, 'pullback', dfs_cache, btc_regime, trade_margin, trade_leverage)
 
-    if c1 or c2 or c3 or c4 or c5 or c6:
+    if any([c1, c2, c3, c4, c5, c6, c7, c8]):
         save_data()
 
     # حساب إحصائيات المقارنة
     bo_tot, bo_win, bo_loss, bo_wr, bo_act = calc_stats(bo_state)
     smc_tot, smc_win, smc_loss, smc_wr, smc_act = calc_stats(smc_state)
     rng_tot, rng_win, rng_loss, rng_wr, rng_act = calc_stats(rng_state)
+    pb_tot, pb_win, pb_loss, pb_wr, pb_act = calc_stats(pb_state)
 
     bo_bal = bo_state['realized_pnl']
     smc_bal = smc_state['realized_pnl']
     rng_bal = rng_state['realized_pnl']
+    pb_bal = pb_state['realized_pnl']
 
     bo_net = bo_bal - start_cap
     smc_net = smc_bal - start_cap
     rng_net = rng_bal - start_cap
+    pb_net = pb_bal - start_cap
 
-    max_bal = max(bo_bal, smc_bal, rng_bal)
+    max_bal = max(bo_bal, smc_bal, rng_bal, pb_bal)
     bo_crown = " 🏆 Leading" if (bo_bal == max_bal and bo_bal > start_cap) else ""
     smc_crown = " 🏆 Leading" if (smc_bal == max_bal and smc_bal > start_cap) else ""
     rng_crown = " 🏆 Leading" if (rng_bal == max_bal and rng_bal > start_cap) else ""
+    pb_crown = " 🏆 Leading" if (pb_bal == max_bal and pb_bal > start_cap) else ""
 
     # بطاقة المقارنة المباشرة في الأعلى
-    st.markdown("### 📊 Live 3-Way Scoreboard")
-    col1, col2, col3 = st.columns(3)
+    st.markdown("### 📊 Live 4-Way Scoreboard")
+    col1, col2, col3, col4 = st.columns(4)
     with col1:
         b_col = "#00ff00" if bo_net >= 0 else "#ff4b4b"
         st.markdown(
@@ -816,11 +876,24 @@ def live_arena_dashboard():
             unsafe_allow_html=True
         )
 
+    with col4:
+        p_col = "#00ff00" if pb_net >= 0 else "#ff4b4b"
+        st.markdown(
+            f"<div style='padding:14px; border-radius:10px; background-color:#1e2129; color:#ffffff; border-left: 5px solid #2ecc71;'>"
+            f"<b style='font-size:15px;'>📈 4. Trend Pullback{pb_crown}</b><br>"
+            f"<span style='font-size:26px; color:{p_col}; font-weight:bold;'>${pb_bal:.2f}</span> "
+            f"<span style='color:{p_col}; font-size:14px;'>({pb_net:+.2f}$)</span><br>"
+            f"<span style='color:#e2e8f0; font-size:12px;'>Active: <b>{pb_act}/{MAX_CONCURRENT_TRADES}</b> | Closed: <b>{pb_tot}</b> ({pb_win}W / {pb_loss}L) | WR: <b>{pb_wr:.0f}%</b></span>"
+            f"</div>",
+            unsafe_allow_html=True
+        )
+
     st.markdown("---")
-    tab1, tab2, tab3 = st.tabs([
+    tab1, tab2, tab3, tab4 = st.tabs([
         f"⚡ Volatility Breakout (${bo_bal:.2f})",
         f"🎯 SMC Liquidity Sweep (${smc_bal:.2f})",
-        f"🔄 Range Reversion (${rng_bal:.2f})"
+        f"🔄 Range Reversion (${rng_bal:.2f})",
+        f"📈 Trend Pullback (${pb_bal:.2f})"
     ])
 
     with tab1:
@@ -831,5 +904,8 @@ def live_arena_dashboard():
 
     with tab3:
         render_arena_tab(rng_state, 'range', live_prices, rng_radar, trade_margin, trade_leverage)
+
+    with tab4:
+        render_arena_tab(pb_state, 'pullback', live_prices, pb_radar, trade_margin, trade_leverage)
 
 live_arena_dashboard()
