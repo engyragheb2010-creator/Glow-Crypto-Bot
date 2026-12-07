@@ -47,6 +47,17 @@ DATA_FILE = 'trades_data_arena.json'
 OKX_ROUND_TRIP_FEE = 0.001  # 0.05% دخول + 0.05% خروج
 MAX_CONCURRENT_TRADES = 2   # حد أقصى صفقتين مفتوحين لكل استراتيجية
 
+DAY_ORDER = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+DAY_ARABIC = {
+    "Monday": "الاثنين",
+    "Tuesday": "الثلاثاء",
+    "Wednesday": "الأربعاء",
+    "Thursday": "الخميس",
+    "Friday": "الجمعة",
+    "Saturday": "السبت",
+    "Sunday": "الأحد",
+}
+
 def get_default_strategy_state(start_balance=20.0):
     return {
         'active_trades': {},
@@ -411,6 +422,62 @@ def calc_stats(state):
     win_rate = (wins / total * 100) if total > 0 else 0.0
     active_count = sum(1 for t in state['active_trades'].values() if not t.get('trade_closed', False))
     return total, wins, losses, win_rate, active_count
+
+def _extract_weekday_from_str(dt_str):
+    if not dt_str or dt_str == "N/A":
+        return None
+    for fmt in ("%Y-%m-%d %I:%M:%S %p", "%Y-%m-%d %H:%M:%S"):
+        try:
+            return datetime.strptime(dt_str.strip(), fmt).strftime("%A")
+        except ValueError:
+            continue
+    return None
+
+def build_daily_performance_df(bot_data):
+    stats = {
+        day: {"trades": 0, "wins": 0, "losses": 0, "be": 0, "net_usd": 0.0}
+        for day in DAY_ORDER
+    }
+
+    for strat_key in ACTIVE_STRATEGIES:
+        state = bot_data.get(strat_key, {})
+        for ct in state.get("closed_trades", []):
+            day_name = _extract_weekday_from_str(ct.get("close_time")) or _extract_weekday_from_str(ct.get("open_time"))
+            if day_name not in stats:
+                continue
+            net_usd = float(ct.get("net_pnl_usd", 0.0) or 0.0)
+            stats[day_name]["trades"] += 1
+            stats[day_name]["net_usd"] += net_usd
+            if net_usd > 0.005:
+                stats[day_name]["wins"] += 1
+            elif net_usd < -0.005:
+                stats[day_name]["losses"] += 1
+            else:
+                stats[day_name]["be"] += 1
+
+    rows = []
+    for day in DAY_ORDER:
+        d = stats[day]
+        wr = (d["wins"] / d["trades"] * 100.0) if d["trades"] > 0 else 0.0
+        if d["trades"] == 0:
+            rating = "⏳ No Trades"
+        elif d["net_usd"] > 0.25 and wr >= 60:
+            rating = "🟢 Good"
+        elif d["net_usd"] < -0.25 or wr < 40:
+            rating = "🔴 Weak"
+        else:
+            rating = "🟡 Mixed"
+
+        rows.append({
+            "📅 Day": f"{DAY_ARABIC[day]} ({day[:3]})",
+            "📊 Trades": d["trades"],
+            "✅ W / ❌ L / 🛡️ BE": f"{d['wins']}W / {d['losses']}L / {d['be']}BE",
+            "🎯 Win Rate": f"{wr:.0f}%" if d["trades"] > 0 else "—",
+            "💵 Net PnL": f"{d['net_usd']:+.2f}$",
+            "📌 Rating": rating,
+        })
+
+    return pd.DataFrame(rows)
 
 def update_strategy_trades(state, live_prices, default_margin, default_lev):
     changed = False
@@ -810,5 +877,10 @@ def live_arena_dashboard():
 
     with tab3:
         render_arena_tab(rng_state, 'range', live_prices, rng_radar, trade_margin, trade_leverage)
+
+    st.markdown("---")
+    st.markdown("### 📅 Daily Performance Tracker (Active Strategies)")
+    daily_df = build_daily_performance_df(st.session_state.bot_data)
+    st.dataframe(daily_df, use_container_width=True, hide_index=True)
 
 live_arena_dashboard()
