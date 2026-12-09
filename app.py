@@ -39,7 +39,6 @@ SYMBOL_PRIORITY = {
     'ETH/USDT': 1
 }
 
-# تم استبعاد 'smc' نهائياً بناءً على نتائج الاختبار
 ACTIVE_STRATEGIES = ['breakout', 'pullback', 'range']
 ALL_KNOWN_KEYS = ['breakout', 'smc', 'range', 'pullback']
 
@@ -231,20 +230,20 @@ def fetch_ohlcv_df(symbol, timeframe, limit=120):
         return None
 
 def get_btc_regime(df_btc_1h):
-    """حارس البيتكوين الذكي: يمنع الشراء فقط لو BTC تحت EMA20 و EMA50 معاً"""
+    """حارس البيتكوين: يتطلب تأكيداً أوضح لصعود LONG لتجنب الارتدادات الوهمية القصيرة"""
     if df_btc_1h is None or len(df_btc_1h) < 55:
         return 'NEUTRAL', 0.0
     c = float(df_btc_1h['close'].iloc[-2])
     e20 = float(df_btc_1h['EMA20'].iloc[-2])
     e50 = float(df_btc_1h['EMA50'].iloc[-2])
-    if c > e20 and c > e50:
+    if c > e20 and c > (e50 * 1.0025) and e20 >= (e50 * 0.998):
         return 'BULLISH', c
     elif c < e20 and c < e50:
         return 'BEARISH', c
     return 'NEUTRAL', c
 
 # ==========================================
-# 4. منطق الاستراتيجيات النشطة (بدون SMC)
+# 4. منطق الاستراتيجيات النشطة (LONG مُحسّن + SHORT ثابت)
 # ==========================================
 def evaluate_breakout_signal(df_15m, df_1h, btc_regime):
     if df_15m is None or df_1h is None or len(df_15m) < 40 or len(df_1h) < 55:
@@ -269,6 +268,7 @@ def evaluate_breakout_signal(df_15m, df_1h, btc_regime):
     body_ratio = abs(c - o) / candle_range
 
     h1_close = float(df_1h['close'].iloc[-2])
+    h1_ema20 = float(df_1h['EMA20'].iloc[-2])
     h1_ema50 = float(df_1h['EMA50'].iloc[-2])
 
     if not is_squeezed:
@@ -278,14 +278,14 @@ def evaluate_breakout_signal(df_15m, df_1h, btc_regime):
         return 'NONE', 0.0, f"👀 Squeezed ({recent_min_width*100:.1f}%) — Low Vol ({vol_ratio:.1f}x < 1.3x)"
 
     if c > box_up and c > o:
-        if body_ratio < 0.45:
-            return 'NONE', 0.0, f"🕯️ Weak Break Body ({body_ratio*100:.0f}% < 45%)"
-        if not (46 <= rsi <= 76):
-            return 'NONE', 0.0, f"📊 RSI Out of Range ({rsi:.1f})"
-        if h1_close <= h1_ema50:
-            return 'NONE', 0.0, "🛡️ Blocked by 1H Downtrend"
-        if btc_regime == 'BEARISH':
-            return 'NONE', 0.0, "🛡️ Blocked by BTC Bearish"
+        if body_ratio < 0.50:
+            return 'NONE', 0.0, f"🕯️ Weak LONG Break Body ({body_ratio*100:.0f}% < 50%)"
+        if not (50 <= rsi <= 75):
+            return 'NONE', 0.0, f"📊 LONG RSI Out of Range ({rsi:.1f})"
+        if not (h1_close > h1_ema50 and h1_close > h1_ema20):
+            return 'NONE', 0.0, "🛡️ LONG Blocked: Weak 1H Trend"
+        if btc_regime != 'BULLISH':
+            return 'NONE', 0.0, "🛡️ LONG Blocked: BTC Not Strongly Bullish"
         score = vol_ratio + body_ratio
         return 'BUY', score, f"⚡ Breakout BUY (Vol {vol_ratio:.1f}x | Body {body_ratio*100:.0f}%)"
 
@@ -341,9 +341,9 @@ def evaluate_range_signal(df_15m, df_1h, btc_regime):
     if not (0.012 <= bb_width <= 0.075):
         return 'NONE', 0.0, f"📏 Range Width Out ({bb_width*100:.1f}%)"
 
-    if l <= (bb_low * 1.0015) and c > bb_low and c > o and body_ratio >= 0.30 and rsi <= 36:
-        if btc_regime == 'BEARISH':
-            return 'NONE', 0.0, "🛡️ Blocked by BTC Bearish"
+    if l <= (bb_low * 1.0015) and c > bb_low and c > o and body_ratio >= 0.40 and rsi <= 33:
+        if btc_regime != 'BULLISH':
+            return 'NONE', 0.0, "🛡️ LONG Blocked: BTC Not Bullish"
         score = (50.0 - rsi) + body_ratio
         return 'BUY', score, f"🔄 Range Bounce BUY (RSI {rsi:.1f} | Body {body_ratio*100:.0f}%)"
 
@@ -375,18 +375,21 @@ def evaluate_pullback_signal(df_15m, df_1h, btc_regime):
     l = float(df_15m['low'].iloc[-2])
     ema20 = float(df_15m['EMA20'].iloc[-2])
     rsi = float(df_15m['RSI'].iloc[-2])
+    vol = float(df_15m['volume'].iloc[-2])
+    vol_avg = float(df_15m['VOL_SMA20'].iloc[-2])
+    vol_ratio = (vol / vol_avg) if vol_avg > 0 else 0.0
 
     candle_range = max(h - l, 1e-9)
     body_ratio = abs(c - o) / candle_range
 
     if h1_bull:
-        if btc_regime == 'BEARISH':
-            return 'NONE', 0.0, "🛡️ Blocked by BTC Bearish"
-        touched_ema = l <= (ema20 * 1.0025) and c > ema20
-        if touched_ema and c > o and body_ratio >= 0.30 and 40 <= rsi <= 62:
-            score = (65.0 - abs(rsi - 50.0)) + body_ratio
-            return 'BUY', score, f"📈 EMA20 Pullback BUY (RSI {rsi:.1f} | Body {body_ratio*100:.0f}%)"
-        return 'NONE', 0.0, f"👀 1H Bull — Watching Pullback ~ ${ema20:.4f}"
+        if btc_regime != 'BULLISH':
+            return 'NONE', 0.0, "🛡️ LONG Blocked: BTC Not Bullish"
+        touched_ema = l <= (ema20 * 1.0015) and c > (ema20 * 1.001)
+        if touched_ema and c > o and body_ratio >= 0.42 and vol_ratio >= 1.15 and 46 <= rsi <= 62:
+            score = (65.0 - abs(rsi - 52.0)) + body_ratio
+            return 'BUY', score, f"📈 EMA20 Pullback BUY (RSI {rsi:.1f} | Vol {vol_ratio:.1f}x)"
+        return 'NONE', 0.0, f"👀 1H Bull — Watching Confirmed Pullback ~ ${ema20:.4f}"
 
     if h1_bear:
         if btc_regime == 'BULLISH':
@@ -730,7 +733,7 @@ def render_arena_tab(state, strat_key, live_prices, radar_rows, default_margin, 
 # ==========================================
 # 6. الشريط الجانبي (Sidebar)
 # ==========================================
-st.sidebar.markdown("### ⚙️ Active Arena Settings (No SMC)")
+st.sidebar.markdown("### ⚙️ Active Arena Settings (LONG Guarded)")
 if is_cloud_configured():
     if st.session_state.get('cloud_sync_error'):
         st.sidebar.warning(f"⚠️ Cloud Sync Issue: {st.session_state['cloud_sync_error']}")
@@ -744,7 +747,7 @@ if st.sidebar.button("☁️ Force Cloud Sync Now"):
 
 st.sidebar.caption("🎯 Target: +2.2% (+$0.53) | SL: -1.1% (-$0.30)")
 st.sidebar.caption("🛡️ Breakeven Lock at +1.1% | Max 2 Trades/Strategy")
-st.sidebar.caption("🚫 SMC Liquidity Sweep: Disabled")
+st.sidebar.caption("🚫 SMC Disabled | LONG Filters Tightened")
 
 trade_margin = st.sidebar.number_input("Margin / Trade ($):", min_value=1.0, value=5.0, step=0.5)
 trade_leverage = st.sidebar.slider("Leverage (x):", min_value=1, max_value=20, value=5)
@@ -777,7 +780,7 @@ def live_arena_dashboard():
     df_btc_1h = fetch_ohlcv_df('BTC/USDT', '1h', limit=80)
     btc_regime, btc_price = get_btc_regime(df_btc_1h)
     btc_badge = "🟢 BULLISH" if btc_regime == 'BULLISH' else ("🔴 BEARISH" if btc_regime == 'BEARISH' else "🟡 NEUTRAL")
-    st.info(f"🛡️ **BTC Market Guard (1H):** BTC is **{btc_badge}** (${btc_price:,.1f}) — Blocking counter-trend entries across active strategies.")
+    st.info(f"🛡️ **BTC Market Guard (1H):** BTC is **{btc_badge}** (${btc_price:,.1f}) — Strict LONG confirmation active; blocking counter-trend entries.")
 
     needed_syms = (
         set(bo_state['active_trades'].keys())
