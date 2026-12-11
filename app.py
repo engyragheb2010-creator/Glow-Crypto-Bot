@@ -6,6 +6,8 @@ import requests
 import time
 import json
 import os
+import logging
+from logging.handlers import RotatingFileHandler
 from datetime import datetime, timezone, timedelta
 
 try:
@@ -16,6 +18,27 @@ except Exception:
 
 def now_cairo():
     return datetime.now(CAIRO_TZ)
+
+# ==========================================
+# 0. إعداد سجل الأحداث المنظم (Structured Logging)
+# ==========================================
+def setup_logger():
+    logger = logging.getLogger("sniper_paper_arena")
+    if not logger.handlers:
+        logger.setLevel(logging.INFO)
+        fmt = logging.Formatter("%(asctime)s | %(levelname)s | %(message)s")
+        try:
+            fh = RotatingFileHandler("paper_arena.log", maxBytes=2_000_000, backupCount=3, encoding="utf-8")
+            fh.setFormatter(fmt)
+            logger.addHandler(fh)
+        except Exception:
+            pass
+        sh = logging.StreamHandler()
+        sh.setFormatter(fmt)
+        logger.addHandler(sh)
+    return logger
+
+logger = setup_logger()
 
 # ==========================================
 # 1. إعدادات الشاشة والربط السحابي (JSONBin)
@@ -50,8 +73,8 @@ ACTIVE_STRATEGIES = ['breakout', 'pullback', 'range']
 ALL_KNOWN_KEYS = ['breakout', 'smc', 'range', 'pullback']
 
 DATA_FILE = 'trades_data_arena.json'
-OKX_ROUND_TRIP_FEE = 0.001  # 0.05% دخول + 0.05% خروج
-MAX_CONCURRENT_TRADES = 2   # حد أقصى صفقتين مفتوحين لكل استراتيجية
+OKX_ROUND_TRIP_FEE = 0.0015  # 0.15% (عمولة دخول وخروج + انزلاق سعري تقديري)
+MAX_CONCURRENT_TRADES = 2    # حد أقصى صفقتين مفتوحين لكل استراتيجية
 
 DAY_ORDER = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 DAY_ARABIC = {
@@ -135,10 +158,12 @@ def push_to_cloud(data):
         else:
             err_msg = f"HTTP {res.status_code}"
             st.session_state['cloud_sync_error'] = err_msg
+            logger.warning(f"Cloud push failed: {err_msg}")
             return False, err_msg
     except Exception as e:
         err_msg = str(e)
         st.session_state['cloud_sync_error'] = err_msg
+        logger.error(f"Cloud push exception: {err_msg}")
         return False, err_msg
 
 def load_data():
@@ -147,7 +172,8 @@ def load_data():
         try:
             with open(DATA_FILE, 'r', encoding='utf-8') as f:
                 local_data = normalize_data(json.load(f))
-        except Exception:
+        except Exception as e:
+            logger.warning(f"Local JSON load error: {e}")
             local_data = None
 
     cloud_data = None
@@ -166,8 +192,10 @@ def load_data():
                 st.session_state['cloud_sync_error'] = None
             else:
                 st.session_state['cloud_sync_error'] = f"Load HTTP {res.status_code}"
+                logger.warning(f"Cloud load HTTP error: {res.status_code}")
         except Exception as e:
             st.session_state['cloud_sync_error'] = str(e)
+            logger.error(f"Cloud load exception: {e}")
 
     if local_data and cloud_data:
         if local_data.get('last_updated', 0.0) > cloud_data.get('last_updated', 0.0):
@@ -177,8 +205,8 @@ def load_data():
             try:
                 with open(DATA_FILE, 'w', encoding='utf-8') as f:
                     json.dump(cloud_data, f, ensure_ascii=False, indent=4)
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning(f"Local JSON write error: {e}")
             return cloud_data
     elif local_data:
         push_to_cloud(local_data)
@@ -187,8 +215,8 @@ def load_data():
         try:
             with open(DATA_FILE, 'w', encoding='utf-8') as f:
                 json.dump(cloud_data, f, ensure_ascii=False, indent=4)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"Local JSON write error: {e}")
         return cloud_data
 
     return get_default_data(20.0)
@@ -199,8 +227,8 @@ def save_data():
     try:
         with open(DATA_FILE, 'w', encoding='utf-8') as f:
             json.dump(data, f, ensure_ascii=False, indent=4)
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(f"Local JSON save error: {e}")
     push_to_cloud(data)
 
 if 'last_cloud_sync' not in st.session_state:
@@ -216,15 +244,50 @@ if 'data_loaded' not in st.session_state:
 # ==========================================
 @st.cache_resource
 def get_exchange():
-    return ccxt.okx({
+    ex = ccxt.okx({
         'enableRateLimit': True,
         'options': {'defaultType': 'swap'}
     })
+    ex.load_markets()
+    return ex
 
 try:
     exchange = get_exchange()
 except Exception as e:
+    logger.error(f"Error connecting to OKX Futures: {e}")
     st.error(f"Error connecting to OKX Futures: {e}")
+
+def fetch_live_prices_map(symbols):
+    prices = {}
+    if not symbols:
+        return prices
+    normalized_syms = [s if ':USDT' in s else f"{s}:USDT" for s in symbols]
+    try:
+        tickers = exchange.fetch_tickers(normalized_syms)
+        for orig_s, norm_s in zip(symbols, normalized_syms):
+            t_obj = tickers.get(norm_s) or tickers.get(orig_s)
+            if t_obj and t_obj.get('last') is not None:
+                prices[orig_s] = float(t_obj['last'])
+    except Exception as e:
+        logger.warning(f"fetch_tickers batch failed, falling back to single fetch: {e}")
+        for orig_s, norm_s in zip(symbols, normalized_syms):
+            try:
+                last_p = exchange.fetch_ticker(norm_s).get('last')
+                if last_p is not None:
+                    prices[orig_s] = float(last_p)
+            except Exception as inner_e:
+                logger.warning(f"fetch_ticker failed for {norm_s}: {inner_e}")
+    return prices
+
+def fetch_exact_entry_price(symbol, fallback_price):
+    norm_s = symbol if ':USDT' in symbol else f"{symbol}:USDT"
+    try:
+        last_p = exchange.fetch_ticker(norm_s).get('last')
+        if last_p is not None and float(last_p) > 0:
+            return float(last_p)
+    except Exception as e:
+        logger.warning(f"Exact entry ticker fetch failed for {norm_s}: {e}")
+    return float(fallback_price)
 
 @st.cache_data(ttl=120)
 def fetch_ohlcv_df(symbol, timeframe, limit=120):
@@ -262,7 +325,8 @@ def fetch_ohlcv_df(symbol, timeframe, limit=120):
         df['ATR'] = tr.ewm(alpha=1/14, adjust=False).mean().fillna(df['close'] * 0.007)
 
         return df
-    except Exception:
+    except Exception as e:
+        logger.warning(f"fetch_ohlcv_df failed for {symbol} ({timeframe}): {e}")
         return None
 
 def get_btc_regime(df_btc_1h):
@@ -439,7 +503,7 @@ def evaluate_pullback_signal(df_15m, df_1h, btc_regime):
     return 'NONE', 0.0, "⏳ Waiting Pullback"
 
 # ==========================================
-# 5. دوال الإدارة والتحديث (ATR + TP1/TP2 + Auto Archive)
+# 5. دوال الإدارة والتحديث (ATR + TP1/TP2 + فحص الذيول + Auto Archive)
 # ==========================================
 def format_duration(seconds):
     mins = max(0, int(seconds // 60))
@@ -518,7 +582,77 @@ def build_daily_performance_df(bot_data):
 
     return pd.DataFrame(rows)
 
-def update_strategy_trades(state, live_prices, default_margin, default_lev):
+def evaluate_trade_excursions(trade, df_15m, live_price):
+    """
+    يفحص السعر اللحظي بالإضافة إلى ذيول شموع 15 دقيقة (High/Low)
+    التي تكوّنت بعد لحظة فتح الصفقة (c_open_ms >= open_timestamp_ms).
+    """
+    side = trade.get('side', 'BUY')
+    entry = float(trade['entry'])
+    tp1 = float(trade.get('tp1', entry * (1.008 if side == 'BUY' else 0.992)))
+    tp2 = float(trade.get('tp2', trade.get('tp', entry * (1.022 if side == 'BUY' else 0.978))))
+    sl = float(trade['sl'])
+
+    open_ts_ms = float(trade.get('open_timestamp', 0.0) or 0.0) * 1000.0
+    sl_upd_ms = float(trade.get('sl_updated_timestamp', open_ts_ms / 1000.0) or 0.0) * 1000.0
+
+    tp1_reached = False
+    tp2_reached = False
+    sl_hit = False
+
+    # 1. فحص الشموع التي بدأت بعد فتح الصفقة بترتيب زمني
+    if df_15m is not None and len(df_15m) > 0 and open_ts_ms > 0:
+        recent_bars = df_15m.iloc[-16:]  # تغطية آخر 4 ساعات في حال إغلاق المتصفح
+        for _, row in recent_bars.iterrows():
+            c_open_ms = float(row['timestamp'])
+            if c_open_ms < open_ts_ms:
+                continue
+
+            bar_high = float(row['high'])
+            bar_low = float(row['low'])
+
+            if side == 'BUY':
+                bar_sl = (bar_low <= sl) and (c_open_ms >= sl_upd_ms)
+                bar_tp1 = bar_high >= tp1
+                bar_tp2 = bar_high >= tp2
+            else:
+                bar_sl = (bar_high >= sl) and (c_open_ms >= sl_upd_ms)
+                bar_tp1 = bar_low <= tp1
+                bar_tp2 = bar_low <= tp2
+
+            # أولوية متحفظة لوقف الخسارة إذا لامس الذيل الاستوب والهدف في نفس الشمعة
+            if bar_sl:
+                sl_hit = True
+                break
+            if bar_tp1:
+                tp1_reached = True
+            if bar_tp2:
+                tp2_reached = True
+                break
+
+    # 2. فحص السعر اللحظي الحالي
+    if not sl_hit and not tp2_reached and live_price is not None:
+        lp = float(live_price)
+        if side == 'BUY':
+            if lp <= sl:
+                sl_hit = True
+            else:
+                if lp >= tp1:
+                    tp1_reached = True
+                if lp >= tp2:
+                    tp2_reached = True
+        else:
+            if lp >= sl:
+                sl_hit = True
+            else:
+                if lp <= tp1:
+                    tp1_reached = True
+                if lp <= tp2:
+                    tp2_reached = True
+
+    return tp1_reached, tp2_reached, sl_hit
+
+def update_strategy_trades(state, live_prices, dfs_cache, default_margin, default_lev):
     changed = False
     for sym, trade in list(state['active_trades'].items()):
         side = trade.get('side', 'BUY')
@@ -547,22 +681,15 @@ def update_strategy_trades(state, live_prices, default_margin, default_lev):
             changed = True
             continue
 
-        if sym not in live_prices or live_prices[sym] is None:
+        live_price = live_prices.get(sym)
+        df_15m = dfs_cache.get((sym, '15m'))
+        if live_price is None and df_15m is None:
             continue
 
-        live_price = float(live_prices[sym])
         tp1 = float(trade.get('tp1', entry * (1.008 if side == 'BUY' else 0.992)))
         tp2 = float(trade.get('tp2', trade.get('tp', entry * (1.022 if side == 'BUY' else 0.978))))
-        sl = float(trade['sl'])
 
-        if side == 'BUY':
-            tp1_reached = live_price >= tp1
-            tp2_reached = live_price >= tp2
-            sl_hit = live_price <= sl
-        else:
-            tp1_reached = live_price <= tp1
-            tp2_reached = live_price <= tp2
-            sl_hit = live_price >= sl
+        tp1_reached, tp2_reached, sl_hit = evaluate_trade_excursions(trade, df_15m, live_price)
 
         # 1. حجز 50% عند الوصول إلى TP1 ونقل الاستوب لنقطة الدخول (Breakeven)
         if tp1_reached and not trade.get('tp1_hit', False) and not tp2_reached and not sl_hit:
@@ -574,7 +701,15 @@ def update_strategy_trades(state, live_prices, default_margin, default_lev):
             trade['tp1_pct'] = tp1_move_pct * 100.0
             trade['be_locked'] = True
             trade['sl'] = entry * 1.0012 if side == 'BUY' else entry * 0.9988
+            trade['sl_updated_timestamp'] = time.time()
+            logger.info(f"TP1 HIT | {sym} | {side} | Secured=${tp1_net:+.2f} | New BE SL=${trade['sl']:.4f}")
             changed = True
+
+            # إعادة فحص إذا كان السعر اللحظي الحالي ضرب الاستوب الجديد فوراً
+            if live_price is not None:
+                lp = float(live_price)
+                if (side == 'BUY' and lp <= trade['sl']) or (side == 'SELL' and lp >= trade['sl']):
+                    sl_hit = True
 
         # 2. الإغلاق النهائي (TP2 أو SL/BE) ونقل الصفقة تلقائياً لـ Closed Trades History
         if tp2_reached or sl_hit:
@@ -630,11 +765,21 @@ def update_strategy_trades(state, live_prices, default_margin, default_lev):
             })
             state['active_trades'].pop(sym, None)
             state['cooldowns'][sym] = time.time() + (cooldown_mins * 60)
+            logger.info(f"CLOSED | {sym} | {side} | Net=${total_net:+.2f} ({roi_pct:+.1f}%) | {close_reason}")
             changed = True
 
     return changed
 
-def scan_strategy(state, strat_type, dfs_cache, btc_regime, margin, leverage):
+def calc_atr_levels(entry_price, atr_val, side):
+    sl_dist = min(max(atr_val * 1.5, entry_price * 0.008), entry_price * 0.018)
+    tp1_dist = min(max(atr_val * 1.1, entry_price * 0.0075), entry_price * 0.015)
+    tp2_dist = min(max(atr_val * 2.8, entry_price * 0.020), entry_price * 0.035)
+
+    if side == 'BUY':
+        return entry_price + tp1_dist, entry_price + tp2_dist, entry_price - sl_dist
+    return entry_price - tp1_dist, entry_price - tp2_dist, entry_price + sl_dist
+
+def scan_strategy(state, strat_type, dfs_cache, live_prices, btc_regime, margin, leverage):
     radar_rows = []
     candidates = []
     now_epoch = time.time()
@@ -648,7 +793,8 @@ def scan_strategy(state, strat_type, dfs_cache, btc_regime, margin, leverage):
         if df_15m is None or df_1h is None:
             continue
 
-        curr_price = float(df_15m['close'].iloc[-1])
+        # استخدام السعر اللحظي الحقيقي بدل سعر الكاش المتأخر
+        curr_price = float(live_prices.get(sym) or df_15m['close'].iloc[-1])
         rsi_val = float(df_15m['RSI'].iloc[-2])
         atr_val = float(df_15m['ATR'].iloc[-2])
 
@@ -686,26 +832,9 @@ def scan_strategy(state, strat_type, dfs_cache, btc_regime, margin, leverage):
             continue
 
         if sig in ['BUY', 'SELL']:
-            # حساب الاستوب و TP1 و TP2 ديناميكياً بناءً على ATR مع حدود أمان
-            sl_dist = min(max(atr_val * 1.5, curr_price * 0.008), curr_price * 0.018)
-            tp1_dist = min(max(atr_val * 1.1, curr_price * 0.0075), curr_price * 0.015)
-            tp2_dist = min(max(atr_val * 2.8, curr_price * 0.020), curr_price * 0.035)
-
-            if sig == 'BUY':
-                tp1 = curr_price + tp1_dist
-                tp2 = curr_price + tp2_dist
-                sl = curr_price - sl_dist
-            else:
-                tp1 = curr_price - tp1_dist
-                tp2 = curr_price - tp2_dist
-                sl = curr_price + sl_dist
-
             candidates.append({
                 'sym': sym,
-                'entry': curr_price,
-                'tp1': tp1,
-                'tp2': tp2,
-                'sl': sl,
+                'fallback_price': curr_price,
                 'atr': atr_val,
                 'side': sig,
                 'mode': mode_label,
@@ -716,12 +845,16 @@ def scan_strategy(state, strat_type, dfs_cache, btc_regime, margin, leverage):
     if candidates and slots_left > 0:
         candidates.sort(key=lambda x: x['rank'], reverse=True)
         for best in candidates[:slots_left]:
+            # تأكيد أحدث سعر تيكر لحظة الفتح وإعادة حساب الأهداف والاستوب عليه بدقة
+            exact_entry = fetch_exact_entry_price(best['sym'], best['fallback_price'])
+            tp1, tp2, sl = calc_atr_levels(exact_entry, best['atr'], best['side'])
             now_str = now_cairo().strftime('%Y-%m-%d %I:%M:%S %p')
+
             state['active_trades'][best['sym']] = {
-                'entry': best['entry'],
-                'tp1': best['tp1'],
-                'tp2': best['tp2'],
-                'sl': best['sl'],
+                'entry': exact_entry,
+                'tp1': tp1,
+                'tp2': tp2,
+                'sl': sl,
                 'atr': best['atr'],
                 'mode': best['mode'],
                 'side': best['side'],
@@ -729,12 +862,16 @@ def scan_strategy(state, strat_type, dfs_cache, btc_regime, margin, leverage):
                 'open_timestamp': time.time(),
                 'tp1_hit': False,
                 'tp1_pnl_usd': 0.0,
-                'tp1_pct': abs(best['tp1'] - best['entry']) / best['entry'] * 100.0,
+                'tp1_pct': abs(tp1 - exact_entry) / exact_entry * 100.0,
                 'be_locked': False,
                 'trade_closed': False,
                 'margin': margin,
                 'leverage': leverage
             }
+            logger.info(
+                f"OPENED ({strat_type}) | {best['sym']} | {best['side']} | "
+                f"Entry=${exact_entry:.4f} | TP1=${tp1:.4f} | TP2=${tp2:.4f} | SL=${sl:.4f}"
+            )
             changed = True
 
     return radar_rows, changed
@@ -780,7 +917,7 @@ def render_arena_tab(state, strat_key, live_prices, radar_rows, default_margin, 
             st.markdown(f"""
             - **Side:** {side_badge} | **Margin:** ${margin:.2f} × **{lev}x** = **${pos_size:.2f}**
             - **Entry:** ${entry:.4f} | **Live:** ${live_price:.4f}
-            - **Net PnL (After Fees):** <span style='color:{pnl_color}'><b>${est_net_usd:+.2f} ({est_roi_pct:+.1f}% ROI)</b></span>
+            - **Net PnL (After 0.15% Fee+Slip):** <span style='color:{pnl_color}'><b>${est_net_usd:+.2f} ({est_roi_pct:+.1f}% ROI)</b></span>
             - **🕒 Opened (Cairo):** {trade.get('open_time', 'N/A')} | **⏳ Duration:** {duration_str}
             - **🎯 TP1 (50% + BE | +{tp1_pct_disp:.2f}%):** ${tp1:.4f} {'✅ Hit' if tp1_done else ''}
             - **🚀 TP2 (Full Target | +{tp2_pct_disp:.2f}%):** ${tp2:.4f}
@@ -848,7 +985,7 @@ if st.sidebar.button("☁️ Force Cloud Sync Now"):
     st.rerun()
 
 st.sidebar.caption("📏 Dynamic ATR (14): SL + TP1 (50% + BE) + TP2")
-st.sidebar.caption("🤖 Auto-Archive to Closed Trades History")
+st.sidebar.caption("🕯️ Wick-Aware SL/TP + Live Ticker Entry + 0.15% Fee")
 st.sidebar.caption("🚫 SMC Disabled | LONG Guarded + Range Balanced")
 
 trade_margin = st.sidebar.number_input("Margin / Trade ($):", min_value=1.0, value=5.0, step=0.5)
@@ -882,33 +1019,28 @@ def live_arena_dashboard():
     df_btc_1h = fetch_ohlcv_df('BTC/USDT:USDT', '1h', limit=80)
     btc_regime, btc_price = get_btc_regime(df_btc_1h)
     btc_badge = "🟢 BULLISH" if btc_regime == 'BULLISH' else ("🔴 BEARISH" if btc_regime == 'BEARISH' else "🟡 NEUTRAL")
-    st.info(f"🛡️ **BTC Futures Guard (1H):** BTC is **{btc_badge}** (${btc_price:,.1f}) — ATR TP1/TP2 + Auto-Archive active.")
+    st.info(f"🛡️ **BTC Futures Guard (1H):** BTC is **{btc_badge}** (${btc_price:,.1f}) — Wick-Aware TP1/TP2 + Live Entry active.")
 
-    needed_syms = (
-        set(bo_state['active_trades'].keys())
+    needed_syms = list(
+        set(SYMBOLS)
+        | set(bo_state['active_trades'].keys())
         | set(pb_state['active_trades'].keys())
         | set(rng_state['active_trades'].keys())
     )
-    live_prices = {}
-    for sym in needed_syms:
-        try:
-            fetch_sym = sym if ':USDT' in sym else f"{sym}:USDT"
-            live_prices[sym] = exchange.fetch_ticker(fetch_sym)['last']
-        except Exception:
-            pass
+    live_prices = fetch_live_prices_map(needed_syms)
 
     dfs_cache = {}
     for sym in SYMBOLS:
         dfs_cache[(sym, '15m')] = fetch_ohlcv_df(sym, '15m', limit=80)
         dfs_cache[(sym, '1h')] = fetch_ohlcv_df(sym, '1h', limit=80)
 
-    c1 = update_strategy_trades(bo_state, live_prices, trade_margin, trade_leverage)
-    c2 = update_strategy_trades(pb_state, live_prices, trade_margin, trade_leverage)
-    c3 = update_strategy_trades(rng_state, live_prices, trade_margin, trade_leverage)
+    c1 = update_strategy_trades(bo_state, live_prices, dfs_cache, trade_margin, trade_leverage)
+    c2 = update_strategy_trades(pb_state, live_prices, dfs_cache, trade_margin, trade_leverage)
+    c3 = update_strategy_trades(rng_state, live_prices, dfs_cache, trade_margin, trade_leverage)
 
-    bo_radar, c4 = scan_strategy(bo_state, 'breakout', dfs_cache, btc_regime, trade_margin, trade_leverage)
-    pb_radar, c5 = scan_strategy(pb_state, 'pullback', dfs_cache, btc_regime, trade_margin, trade_leverage)
-    rng_radar, c6 = scan_strategy(rng_state, 'range', dfs_cache, btc_regime, trade_margin, trade_leverage)
+    bo_radar, c4 = scan_strategy(bo_state, 'breakout', dfs_cache, live_prices, btc_regime, trade_margin, trade_leverage)
+    pb_radar, c5 = scan_strategy(pb_state, 'pullback', dfs_cache, live_prices, btc_regime, trade_margin, trade_leverage)
+    rng_radar, c6 = scan_strategy(rng_state, 'range', dfs_cache, live_prices, btc_regime, trade_margin, trade_leverage)
 
     if any([c1, c2, c3, c4, c5, c6]):
         save_data()
