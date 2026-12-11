@@ -21,30 +21,22 @@ def now_cairo():
 # 1. إعدادات الشاشة والربط السحابي (JSONBin)
 # ==========================================
 st.set_page_config(page_title="3-Strategy Crypto Arena (5x)", layout="wide")
-st.title("⚔️ Sniper Bot — Active Strategies Arena (5x ATR + Dual TP)")
+st.title("⚔️ Sniper Bot — Active Strategies Arena (5x)")
 
-JSONBIN_BIN_ID = st.secrets.get("6b02bc93ffd5d16053d55d5d")
-JSONBIN_API_KEY = st.secrets.get("$2a$10$Y2gG93ZSPm0TetpeSZzUJOjJejPRL42P17olP0s3edOSXMlmWCkFi")
+JSONBIN_BIN_ID = "6b02bc93ffd5d16053d55d5d"
+JSONBIN_API_KEY = "$2a$10$Y2gG93ZSPm0TetpeSZzUJOjJejPRL42P17olP0s3edOSXMlmWCkFi"
 
 # ==========================================
-# 2. إعدادات عقود الفيوتشرز والعمولة والذاكرة
+# 2. إعدادات العملات والعمولة والذاكرة السحابية
 # ==========================================
-SYMBOLS = [
-    'SUI/USDT:USDT',
-    'SOL/USDT:USDT',
-    'AVAX/USDT:USDT',
-    'NEAR/USDT:USDT',
-    'BNB/USDT:USDT',
-    'ETH/USDT:USDT'
-]
-
+SYMBOLS = ['SUI/USDT', 'SOL/USDT', 'AVAX/USDT', 'NEAR/USDT', 'BNB/USDT', 'ETH/USDT']
 SYMBOL_PRIORITY = {
-    'SUI/USDT:USDT': 6,
-    'SOL/USDT:USDT': 5,
-    'AVAX/USDT:USDT': 4,
-    'NEAR/USDT:USDT': 3,
-    'BNB/USDT:USDT': 2,
-    'ETH/USDT:USDT': 1
+    'SUI/USDT': 6,
+    'SOL/USDT': 5,
+    'AVAX/USDT': 4,
+    'NEAR/USDT': 3,
+    'BNB/USDT': 2,
+    'ETH/USDT': 1
 }
 
 ACTIVE_STRATEGIES = ['breakout', 'pullback', 'range']
@@ -52,7 +44,7 @@ ALL_KNOWN_KEYS = ['breakout', 'smc', 'range', 'pullback']
 
 DATA_FILE = 'trades_data_arena.json'
 OKX_ROUND_TRIP_FEE = 0.001  # 0.05% دخول + 0.05% خروج
-MAX_CONCURRENT_TRADES = 2   # حد أقصى صفقتين مفتوحتين لكل استراتيجية
+MAX_CONCURRENT_TRADES = 2   # حد أقصى صفقتين مفتوحين لكل استراتيجية
 
 DAY_ORDER = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 DAY_ARABIC = {
@@ -64,9 +56,6 @@ DAY_ARABIC = {
     "Saturday": "السبت",
     "Sunday": "الأحد",
 }
-
-def clean_sym(sym):
-    return sym.replace(":USDT", "")
 
 def get_default_strategy_state(start_balance=20.0):
     return {
@@ -84,8 +73,8 @@ def get_default_data(start_balance=20.0):
 
 def is_cloud_configured():
     return (
-        JSONBIN_BIN_ID and "YOUR_" not in JSONBIN_BIN_ID
-        and JSONBIN_API_KEY and "YOUR_" not in JSONBIN_API_KEY
+        JSONBIN_BIN_ID and "حطي" not in JSONBIN_BIN_ID
+        and JSONBIN_API_KEY and "حطي" not in JSONBIN_API_KEY
     )
 
 def normalize_data(raw_data, default_start_cap=20.0):
@@ -100,18 +89,6 @@ def normalize_data(raw_data, default_start_cap=20.0):
             for field, val in get_default_strategy_state(default_start_cap).items():
                 if field not in st_obj:
                     st_obj[field] = val
-            upgraded_active = {}
-            for k, v in st_obj.get('active_trades', {}).items():
-                new_k = k if ":USDT" in k else f"{k}:USDT"
-                upgraded_active[new_k] = v
-            st_obj['active_trades'] = upgraded_active
-
-            upgraded_cd = {}
-            for k, v in st_obj.get('cooldowns', {}).items():
-                new_k = k if ":USDT" in k else f"{k}:USDT"
-                upgraded_cd[new_k] = v
-            st_obj['cooldowns'] = upgraded_cd
-
             res[strat_key] = st_obj
         else:
             res[strat_key] = get_default_strategy_state(default_start_cap)
@@ -211,37 +188,19 @@ if 'data_loaded' not in st.session_state:
     st.session_state.data_loaded = True
 
 # ==========================================
-# 3. الاتصال بمنصة OKX وحساب المؤشرات + ATR
+# 3. الاتصال بمنصة OKX وحساب المؤشرات
 # ==========================================
 @st.cache_resource
 def get_exchange():
-    return ccxt.okx({
-        'enableRateLimit': True,
-        'options': {'defaultType': 'swap'}
-    })
+    return ccxt.okx({'enableRateLimit': True})
 
 try:
     exchange = get_exchange()
 except Exception as e:
     st.error(f"Error connecting to OKX: {e}")
 
-def fetch_all_live_prices(symbols):
-    prices = {}
-    try:
-        tickers = exchange.fetch_tickers(symbols)
-        for sym in symbols:
-            if sym in tickers and tickers[sym].get('last') is not None:
-                prices[sym] = float(tickers[sym]['last'])
-    except Exception:
-        for sym in symbols:
-            try:
-                prices[sym] = float(exchange.fetch_ticker(sym)['last'])
-            except Exception:
-                pass
-    return prices
-
-@st.cache_data(ttl=60)
-def fetch_ohlcv_df(symbol, timeframe, limit=200):
+@st.cache_data(ttl=120)
+def fetch_ohlcv_df(symbol, timeframe, limit=120):
     try:
         bars = exchange.fetch_ohlcv(symbol, timeframe, limit=limit)
         df = pd.DataFrame(bars, columns=['timestamp', 'open', 'high', 'low', 'close', 'volume'])
@@ -257,15 +216,6 @@ def fetch_ohlcv_df(symbol, timeframe, limit=200):
         rs = gain / loss.replace(0, np.nan)
         df['RSI'] = (100 - (100 / (1 + rs))).fillna(50.0)
 
-        # حساب مؤشر ATR (14)
-        prev_close = df['close'].shift(1)
-        tr = pd.concat([
-            df['high'] - df['low'],
-            (df['high'] - prev_close).abs(),
-            (df['low'] - prev_close).abs()
-        ], axis=1).max(axis=1)
-        df['ATR14'] = tr.ewm(alpha=1/14, adjust=False).mean()
-
         bb_mid = df['close'].rolling(20).mean()
         bb_std = df['close'].rolling(20).std()
         df['BB_MID'] = bb_mid
@@ -280,7 +230,8 @@ def fetch_ohlcv_df(symbol, timeframe, limit=200):
         return None
 
 def get_btc_regime(df_btc_1h):
-    if df_btc_1h is None or len(df_btc_1h) < 60:
+    """حارس البيتكوين: يتطلب تأكيداً أوضح لصعود LONG لتجنب الارتدادات الوهمية القصيرة"""
+    if df_btc_1h is None or len(df_btc_1h) < 55:
         return 'NEUTRAL', 0.0
     c = float(df_btc_1h['close'].iloc[-2])
     e20 = float(df_btc_1h['EMA20'].iloc[-2])
@@ -292,10 +243,10 @@ def get_btc_regime(df_btc_1h):
     return 'NEUTRAL', c
 
 # ==========================================
-# 4. منطق الاستراتيجيات النشطة
+# 4. منطق الاستراتيجيات النشطة (LONG مُحسّن + Range متوازن)
 # ==========================================
 def evaluate_breakout_signal(df_15m, df_1h, btc_regime):
-    if df_15m is None or df_1h is None or len(df_15m) < 60 or len(df_1h) < 60:
+    if df_15m is None or df_1h is None or len(df_15m) < 40 or len(df_1h) < 55:
         return 'NONE', 0.0, "⏳ Loading Data"
 
     c = float(df_15m['close'].iloc[-2])
@@ -353,18 +304,20 @@ def evaluate_breakout_signal(df_15m, df_1h, btc_regime):
     return 'NONE', 0.0, f"👀 Vol Ready ({vol_ratio:.1f}x) — Inside Box (${box_low:.4f}–${box_up:.4f})"
 
 def evaluate_range_signal(df_15m, df_1h, btc_regime):
-    if df_15m is None or df_1h is None or len(df_15m) < 60 or len(df_1h) < 60:
+    if df_15m is None or df_1h is None or len(df_15m) < 40 or len(df_1h) < 55:
         return 'NONE', 0.0, "⏳ Loading Data"
 
     h1_close = float(df_1h['close'].iloc[-2])
     h1_ema20 = float(df_1h['EMA20'].iloc[-2])
     h1_ema50 = float(df_1h['EMA50'].iloc[-2])
 
-    h1_bull = (h1_close > h1_ema50) and (h1_ema20 > h1_ema50)
-    h1_bear = (h1_close < h1_ema50) and (h1_ema20 < h1_ema50)
+    # التوقف فقط في حالة الاتجاه القوي الواضح على الساعة (فارق EMA > 0.6%)
+    ema_gap = abs(h1_ema20 - h1_ema50) / max(h1_ema50, 1e-9)
+    strong_h1_bull = (h1_close > h1_ema50 * 1.005) and (h1_ema20 > h1_ema50) and (ema_gap > 0.006)
+    strong_h1_bear = (h1_close < h1_ema50 * 0.995) and (h1_ema20 < h1_ema50) and (ema_gap > 0.006)
 
-    if h1_bull or h1_bear:
-        trend_txt = "1H Bull" if h1_bull else "1H Bear"
+    if strong_h1_bull or strong_h1_bear:
+        trend_txt = "Strong 1H Bull" if strong_h1_bull else "Strong 1H Bear"
         return 'NONE', 0.0, f"⏸️ Trending ({trend_txt}) — Range Mode Paused"
 
     c = float(df_15m['close'].iloc[-2])
@@ -384,28 +337,30 @@ def evaluate_range_signal(df_15m, df_1h, btc_regime):
     candle_range = max(h - l, 1e-9)
     body_ratio = abs(c - o) / candle_range
 
-    if vol_ratio > 1.25:
+    if vol_ratio > 1.50:
         return 'NONE', 0.0, f"⚠️ High Vol Spike ({vol_ratio:.1f}x) — Avoid Fade"
 
-    if not (0.012 <= bb_width <= 0.075):
+    if not (0.010 <= bb_width <= 0.085):
         return 'NONE', 0.0, f"📏 Range Width Out ({bb_width*100:.1f}%)"
 
-    if l <= (bb_low * 1.0015) and c > bb_low and c > o and body_ratio >= 0.40 and rsi <= 33:
-        if btc_regime != 'BULLISH':
-            return 'NONE', 0.0, "🛡️ LONG Blocked: BTC Not Bullish"
+    # شراء ارتدادي من الحد السفلي (يسمح بـ BTC Neutral أو Bullish)
+    if l <= (bb_low * 1.0025) and c > bb_low and c > o and body_ratio >= 0.32 and rsi <= 38:
+        if btc_regime == 'BEARISH':
+            return 'NONE', 0.0, "🛡️ LONG Blocked: BTC Bearish"
         score = (50.0 - rsi) + body_ratio
         return 'BUY', score, f"🔄 Range Bounce BUY (RSI {rsi:.1f} | Body {body_ratio*100:.0f}%)"
 
-    if h >= (bb_up * 0.9985) and c < bb_up and c < o and body_ratio >= 0.30 and rsi >= 64:
+    # بيع ارتدادي من الحد العلوي (يسمح بـ BTC Neutral أو Bearish)
+    if h >= (bb_up * 0.9975) and c < bb_up and c < o and body_ratio >= 0.28 and rsi >= 62:
         if btc_regime == 'BULLISH':
-            return 'NONE', 0.0, "🛡️ Blocked by BTC Bullish"
+            return 'NONE', 0.0, "🛡️ SHORT Blocked: BTC Bullish"
         score = (rsi - 50.0) + body_ratio
         return 'SELL', score, f"🔄 Range Bounce SELL (RSI {rsi:.1f} | Body {body_ratio*100:.0f}%)"
 
-    return 'NONE', 0.0, f"👀 1H Neutral — Waiting Band Touch (${bb_low:.4f}–${bb_up:.4f})"
+    return 'NONE', 0.0, f"👀 Range Ready — Waiting Band Touch (${bb_low:.4f}–${bb_up:.4f})"
 
 def evaluate_pullback_signal(df_15m, df_1h, btc_regime):
-    if df_15m is None or df_1h is None or len(df_15m) < 60 or len(df_1h) < 60:
+    if df_15m is None or df_1h is None or len(df_15m) < 40 or len(df_1h) < 55:
         return 'NONE', 0.0, "⏳ Loading Data"
 
     h1_close = float(df_1h['close'].iloc[-2])
@@ -452,7 +407,7 @@ def evaluate_pullback_signal(df_15m, df_1h, btc_regime):
     return 'NONE', 0.0, "⏳ Waiting Pullback"
 
 # ==========================================
-# 5. دوال الإدارة والتحديث والأرشفة التلقائية (Dual TP)
+# 5. دوال الإدارة والتحديث والإحصائيات
 # ==========================================
 def format_duration(seconds):
     mins = max(0, int(seconds // 60))
@@ -469,10 +424,10 @@ def format_duration(seconds):
 def calc_stats(state):
     closed = state['closed_trades']
     total = len(closed)
-    wins = sum(1 for t in closed if t.get('net_pnl_usd', 0.0) > 0.005)
-    losses = sum(1 for t in closed if t.get('net_pnl_usd', 0.0) < -0.005)
+    wins = sum(1 for t in closed if t.get('net_pnl_usd', 0.0) > 0)
+    losses = sum(1 for t in closed if t.get('net_pnl_usd', 0.0) < 0)
     win_rate = (wins / total * 100) if total > 0 else 0.0
-    active_count = len(state['active_trades'])
+    active_count = sum(1 for t in state['active_trades'].values() if not t.get('trade_closed', False))
     return total, wins, losses, win_rate, active_count
 
 def _extract_weekday_from_str(dt_str):
@@ -532,69 +487,44 @@ def build_daily_performance_df(bot_data):
     return pd.DataFrame(rows)
 
 def update_strategy_trades(state, live_prices, default_margin, default_lev):
-    """تحديث الصفقات المفتوحة بنظام الهدفين (TP1 50% + TP2 50%) والأرشفة التلقائية"""
     changed = False
     for sym, trade in list(state['active_trades'].items()):
-        if sym not in live_prices or live_prices[sym] is None:
+        if sym not in live_prices or live_prices[sym] is None or trade.get('trade_closed', False):
             continue
 
         live_price = live_prices[sym]
         side = trade.get('side', 'BUY')
         margin = trade.get('margin', default_margin)
         lev = trade.get('leverage', default_lev)
-        full_pos_size = margin * lev
+        pos_size = margin * lev
         entry = trade['entry']
 
-        # التوافق مع الصفقات القديمة ذات الهدف الواحد والصفقات الجديدة ذات الهدفين
-        tp1_price = trade.get('tp1', trade.get('tp'))
-        tp2_price = trade.get('tp2', trade.get('tp'))
-        tp1_pct = trade.get('tp1_pct', trade.get('tp_pct', 2.20))
-        tp2_pct = trade.get('tp2_pct', trade.get('tp_pct', 2.20))
-        sl_pct = trade.get('sl_pct', 1.10)
-        tp1_hit = trade.get('tp1_hit', False)
-        is_dual = ('tp1' in trade and 'tp2' in trade)
-
         if side == 'BUY':
-            tp1_reached = live_price >= tp1_price
-            tp2_reached = live_price >= tp2_price
+            price_pnl_pct = ((live_price - entry) / entry) * 100.0
+            tp_reached = live_price >= trade['tp']
             sl_hit = live_price <= trade['sl']
         else:
-            tp1_reached = live_price <= tp1_price
-            tp2_reached = live_price <= tp2_price
+            price_pnl_pct = ((entry - live_price) / entry) * 100.0
+            tp_reached = live_price <= trade['tp']
             sl_hit = live_price >= trade['sl']
 
-        # 1. التحقق من ضرب الهدف الأول (TP1) للصفقات ذات الهدفين
-        if is_dual and not tp1_hit and tp1_reached and not sl_hit:
-            half_pos = full_pos_size * 0.5
-            gross_tp1 = half_pos * (tp1_pct / 100.0)
-            fee_tp1 = half_pos * OKX_ROUND_TRIP_FEE
-            net_tp1 = gross_tp1 - fee_tp1
-
-            state['realized_pnl'] += net_tp1
-            trade['tp1_hit'] = True
-            trade['tp1_realized_usd'] = net_tp1
-            trade['be_locked'] = True
-            # تأمين النصف المتبقي عند نقطة الدخول (+0.18%)
+        if price_pnl_pct >= 1.10 and not trade.get('be_locked', False) and not tp_reached and not sl_hit:
             if side == 'BUY':
-                trade['sl'] = entry * 1.0018
+                trade['sl'] = entry * 1.0012
             else:
-                trade['sl'] = entry * 0.9982
-            tp1_hit = True
+                trade['sl'] = entry * 0.9988
+            trade['be_locked'] = True
             changed = True
 
-        # 2. التحقق من الإغلاق الكامل (TP2 أو Stop Loss)
-        if tp2_reached or sl_hit:
-            close_time_str = now_cairo().strftime('%Y-%m-%d %I:%M:%S %p')
-            duration_str = format_duration(time.time() - trade.get('open_timestamp', time.time()))
-
-            rem_fraction = 0.5 if (is_dual and tp1_hit) else 1.0
-            rem_pos = full_pos_size * rem_fraction
-            prior_tp1_usd = trade.get('tp1_realized_usd', 0.0) if (is_dual and tp1_hit) else 0.0
-
-            if tp2_reached and not sl_hit:
-                close_p = tp2_price
-                pnl_pct = tp2_pct
-                close_reason = f"🚀 Full Dual Target Hit (TP1 +{tp1_pct:.2f}% & TP2 +{tp2_pct:.2f}%)" if is_dual else f"🚀 Target Hit (+{tp2_pct:.2f}%)"
+        if tp_reached or sl_hit:
+            trade['close_time_str'] = now_cairo().strftime('%Y-%m-%d %I:%M:%S %p')
+            if tp_reached and not sl_hit:
+                close_p = trade['tp']
+                pnl_pct = 2.20
+                gross_usd = pos_size * (pnl_pct / 100.0)
+                fee_usd = pos_size * OKX_ROUND_TRIP_FEE
+                net_usd = gross_usd - fee_usd
+                trade['close_reason'] = "🚀 Full Target Hit (+2.2%)"
                 cooldown_mins = 60
             else:
                 close_p = trade['sl']
@@ -602,50 +532,33 @@ def update_strategy_trades(state, live_prices, default_margin, default_lev):
                     pnl_pct = ((close_p - entry) / entry) * 100.0
                 else:
                     pnl_pct = ((entry - close_p) / entry) * 100.0
-
-                if is_dual and tp1_hit:
-                    close_reason = f"🎯 TP1 Secured (+{tp1_pct:.2f}%) + 🛡️ TP2 Breakeven Exit"
-                    cooldown_mins = 60
-                elif trade.get('be_locked', False):
-                    close_reason = "🛡️ Breakeven Exit (Risk-Free)"
+                gross_usd = pos_size * (pnl_pct / 100.0)
+                fee_usd = pos_size * OKX_ROUND_TRIP_FEE
+                net_usd = gross_usd - fee_usd
+                if trade.get('be_locked', False):
+                    trade['close_reason'] = "🛡️ Breakeven Exit (Risk-Free)"
                     cooldown_mins = 60
                 else:
-                    close_reason = f"🛑 Stop Loss Hit (-{sl_pct:.2f}%)"
+                    trade['close_reason'] = "🛑 Stop Loss Hit (-1.1%)"
                     cooldown_mins = 240
 
-            gross_rem = rem_pos * (pnl_pct / 100.0)
-            fee_rem = rem_pos * OKX_ROUND_TRIP_FEE
-            net_rem_usd = gross_rem - fee_rem
-
-            state['realized_pnl'] += net_rem_usd
-            total_trade_net_usd = prior_tp1_usd + net_rem_usd
-            total_roi_pct = (total_trade_net_usd / margin) * 100.0
-
-            state['closed_trades'].append({
-                'symbol': clean_sym(sym),
-                'side': side,
-                'mode': f"{trade['mode']} ({lev}x) - {close_reason}",
-                'entry': entry,
-                'close_price': close_p,
-                'net_pnl_usd': total_trade_net_usd,
-                'final_pnl': total_roi_pct,
-                'open_time': trade.get('open_time', 'N/A'),
-                'close_time': close_time_str,
-                'duration': duration_str
-            })
+            state['realized_pnl'] += net_usd
+            trade['fixed_close_price'] = close_p
+            trade['fixed_net_usd'] = net_usd
+            trade['fixed_roi_pct'] = (net_usd / margin) * 100.0
+            trade['trade_closed'] = True
             state['cooldowns'][sym] = time.time() + (cooldown_mins * 60)
-            state['active_trades'].pop(sym, None)
             changed = True
 
     return changed
 
-def scan_strategy(state, strat_type, dfs_cache, live_prices, btc_regime, margin, leverage):
+def scan_strategy(state, strat_type, dfs_cache, btc_regime, margin, leverage):
     radar_rows = []
     candidates = []
     now_epoch = time.time()
     changed = False
 
-    active_open = len(state['active_trades'])
+    active_open = sum(1 for t in state['active_trades'].values() if not t.get('trade_closed', False))
 
     for sym in SYMBOLS:
         df_15m = dfs_cache.get((sym, '15m'))
@@ -653,10 +566,8 @@ def scan_strategy(state, strat_type, dfs_cache, live_prices, btc_regime, margin,
         if df_15m is None or df_1h is None:
             continue
 
-        curr_price = live_prices.get(sym, float(df_15m['close'].iloc[-1]))
+        curr_price = float(df_15m['close'].iloc[-1])
         rsi_val = float(df_15m['RSI'].iloc[-2])
-        atr_val = float(df_15m['ATR14'].iloc[-2])
-        atr_pct = (atr_val / curr_price * 100.0) if curr_price > 0 else 0.0
 
         if strat_type == 'breakout':
             sig, score, raw_status = evaluate_breakout_signal(df_15m, df_1h, btc_regime)
@@ -669,7 +580,12 @@ def scan_strategy(state, strat_type, dfs_cache, live_prices, btc_regime, margin,
             mode_label = "📈 Trend Pullback"
 
         if sym in state['active_trades']:
-            status = "🟢 Active Trade"
+            t_obj = state['active_trades'][sym]
+            if t_obj.get('trade_closed', False):
+                rem = int((state['cooldowns'].get(sym, 0) - now_epoch) // 60)
+                status = f"🛌 Resting ({rem}m left)" if rem > 0 else "🔒 Closed (Archive Ready)"
+            else:
+                status = "🟢 Active Trade"
         elif sym in state['cooldowns'] and now_epoch < state['cooldowns'][sym]:
             rem = int((state['cooldowns'][sym] - now_epoch) // 60)
             status = f"🛌 Resting ({rem}m left)"
@@ -679,10 +595,9 @@ def scan_strategy(state, strat_type, dfs_cache, live_prices, btc_regime, margin,
             status = raw_status
 
         radar_rows.append({
-            "🪙 Symbol": clean_sym(sym),
+            "🪙 Symbol": sym,
             "💵 Price": f"${curr_price:.4f}",
-            "📈 RSI": f"{rsi_val:.1f}",
-            "🌊 ATR%": f"{atr_pct:.2f}%",
+            "📈 15m RSI": f"{rsi_val:.1f}",
             "Status": status
         })
 
@@ -692,34 +607,20 @@ def scan_strategy(state, strat_type, dfs_cache, live_prices, btc_regime, margin,
             continue
 
         if sig in ['BUY', 'SELL']:
-            # حساب SL بـ 1.5x ATR ثم TP1 عند 1.2x SL (50%) و TP2 عند 2.5x SL (50%)
-            raw_sl_ratio = (atr_val * 1.5) / curr_price if curr_price > 0 else 0.011
-            sl_ratio = min(max(raw_sl_ratio, 0.006), 0.025)
-            tp1_ratio = sl_ratio * 1.2
-            tp2_ratio = sl_ratio * 2.5
-
-            sl_dist = curr_price * sl_ratio
-            tp1_dist = curr_price * tp1_ratio
-            tp2_dist = curr_price * tp2_ratio
-
+            sl_dist = curr_price * 0.011
+            tp_dist = curr_price * 0.022
             if sig == 'BUY':
-                tp1 = curr_price + tp1_dist
-                tp2 = curr_price + tp2_dist
+                tp = curr_price + tp_dist
                 sl = curr_price - sl_dist
             else:
-                tp1 = curr_price - tp1_dist
-                tp2 = curr_price - tp2_dist
+                tp = curr_price - tp_dist
                 sl = curr_price + sl_dist
 
             candidates.append({
                 'sym': sym,
                 'entry': curr_price,
-                'tp1': tp1,
-                'tp2': tp2,
+                'tp': tp,
                 'sl': sl,
-                'tp1_pct': tp1_ratio * 100.0,
-                'tp2_pct': tp2_ratio * 100.0,
-                'sl_pct': sl_ratio * 100.0,
                 'side': sig,
                 'mode': mode_label,
                 'rank': (score, SYMBOL_PRIORITY.get(sym, 0))
@@ -732,19 +633,14 @@ def scan_strategy(state, strat_type, dfs_cache, live_prices, btc_regime, margin,
             now_str = now_cairo().strftime('%Y-%m-%d %I:%M:%S %p')
             state['active_trades'][best['sym']] = {
                 'entry': best['entry'],
-                'tp1': best['tp1'],
-                'tp2': best['tp2'],
+                'tp': best['tp'],
                 'sl': best['sl'],
-                'tp1_pct': best['tp1_pct'],
-                'tp2_pct': best['tp2_pct'],
-                'sl_pct': best['sl_pct'],
-                'tp1_hit': False,
-                'tp1_realized_usd': 0.0,
                 'mode': best['mode'],
                 'side': best['side'],
                 'open_time': now_str,
                 'open_timestamp': time.time(),
                 'be_locked': False,
+                'trade_closed': False,
                 'margin': margin,
                 'leverage': leverage
             }
@@ -762,77 +658,59 @@ def render_arena_tab(state, strat_key, live_prices, radar_rows, default_margin, 
         side = trade.get('side', 'BUY')
         margin = trade.get('margin', default_margin)
         lev = trade.get('leverage', default_lev)
-        full_pos_size = margin * lev
-
-        is_dual = ('tp1' in trade and 'tp2' in trade)
-        tp1_hit = trade.get('tp1_hit', False)
-        prior_tp1_usd = trade.get('tp1_realized_usd', 0.0) if (is_dual and tp1_hit) else 0.0
-        rem_fraction = 0.5 if (is_dual and tp1_hit) else 1.0
-        active_pos_size = full_pos_size * rem_fraction
+        pos_size = margin * lev
 
         price_pnl_pct = ((live_price - trade['entry']) / trade['entry'] * 100.0) if side == 'BUY' else ((trade['entry'] - live_price) / trade['entry'] * 100.0)
-        floating_rem_usd = (active_pos_size * (price_pnl_pct / 100.0)) - (active_pos_size * OKX_ROUND_TRIP_FEE)
-        total_est_usd = prior_tp1_usd + floating_rem_usd
-        est_roi_pct = (total_est_usd / margin) * 100.0
+        est_net_usd = (pos_size * (price_pnl_pct / 100.0)) - (pos_size * OKX_ROUND_TRIP_FEE)
+        est_roi_pct = (est_net_usd / margin) * 100.0
 
-        pnl_color = "#00ff00" if total_est_usd >= 0 else "#ff4b4b"
+        is_closed = trade.get('trade_closed', False)
+        display_price = trade.get('fixed_close_price', live_price) if is_closed else live_price
+        display_usd = trade.get('fixed_net_usd', est_net_usd) if is_closed else est_net_usd
+        display_roi = trade.get('fixed_roi_pct', est_roi_pct) if is_closed else est_roi_pct
+
+        pnl_color = "#00ff00" if display_usd >= 0 else "#ff4b4b"
         side_badge = "🟢 LONG" if side == 'BUY' else "🔴 SHORT"
-        tp1_badge = f" | 🎯 TP1 Hit (+${prior_tp1_usd:.2f})" if (is_dual and tp1_hit) else ""
-        be_badge = " | 🛡️ BE Locked" if trade.get('be_locked', False) else ""
+        be_badge = " | 🛡️ Breakeven Locked" if trade.get('be_locked', False) else ""
         duration_str = format_duration(time.time() - trade.get('open_timestamp', time.time()))
-        display_sym = clean_sym(sym)
 
-        header = f"{display_sym} | {side_badge} ({lev}x){tp1_badge}{be_badge} | Total Net: ${total_est_usd:+.2f} ({est_roi_pct:+.1f}%)"
+        if is_closed:
+            header = f"🔴 CLOSED: {sym} | {side_badge} ({lev}x) | {trade.get('close_reason', 'Closed')} | Net: ${display_usd:+.2f} ({display_roi:+.1f}%)"
+        else:
+            header = f"{sym} | {side_badge} ({lev}x){be_badge} | Net: ${display_usd:+.2f} ({display_roi:+.1f}%)"
 
         with st.expander(header, expanded=True):
-            if is_dual:
-                tp1_pct = trade.get('tp1_pct', 1.32)
-                tp2_pct = trade.get('tp2_pct', 2.75)
-                sl_pct = trade.get('sl_pct', 1.10)
-                tp1_status = f"✅ Secured (+${prior_tp1_usd:.2f})" if tp1_hit else "⏳ Pending (50% Size)"
-                targets_md = f"""
-                - **🎯 TP1 (+{tp1_pct:.2f}% — 50%):** ${trade['tp1']:.4f} ({tp1_status})
-                - **🚀 TP2 (+{tp2_pct:.2f}% — 50%):** ${trade['tp2']:.4f}
-                - <span style='color:#ff4b4b'>**🛑 Dynamic Stop Loss (-{sl_pct:.2f}%):** ${trade['sl']:.4f}</span>
-                """
-            else:
-                tp_pct = trade.get('tp_pct', 2.20)
-                sl_pct = trade.get('sl_pct', 1.10)
-                targets_md = f"""
-                - **🚀 Target (+{tp_pct:.2f}%):** ${trade.get('tp', 0):.4f}
-                - <span style='color:#ff4b4b'>**🛑 Stop Loss (-{sl_pct:.2f}%):** ${trade['sl']:.4f}</span>
-                """
-
             st.markdown(f"""
-            - **Side:** {side_badge} | **Full Margin:** ${margin:.2f} × **{lev}x** = **${full_pos_size:.2f}** {'(50% Active Now)' if (is_dual and tp1_hit) else ''}
-            - **Entry:** ${trade['entry']:.4f} | **Live:** ${live_price:.4f}
-            - **Total Net PnL (After Fees):** <span style='color:{pnl_color}'><b>${total_est_usd:+.2f} ({est_roi_pct:+.1f}% ROI)</b></span>
+            - **Side:** {side_badge} | **Margin:** ${margin:.2f} × **{lev}x** = **${pos_size:.2f}**
+            - **Entry:** ${trade['entry']:.4f} | **{'Close' if is_closed else 'Live'}:** ${display_price:.4f}
+            - **Net PnL (After Fees):** <span style='color:{pnl_color}'><b>${display_usd:+.2f} ({display_roi:+.1f}% ROI)</b></span>
             - **🕒 Opened (Cairo):** {trade.get('open_time', 'N/A')} | **⏳ Duration:** {duration_str}
-            {targets_md}
+            - **🚀 Full Target (+2.2%):** ${trade['tp']:.4f}
+            - <span style='color:#ff4b4b'>**🛑 Stop Loss:** ${trade['sl']:.4f}</span>
             """, unsafe_allow_html=True)
 
-            if st.button(f"Manual Close {display_sym}", key=f"close_{strat_key}_{sym}"):
-                close_time_str = now_cairo().strftime('%Y-%m-%d %I:%M:%S %p')
-                state['realized_pnl'] += floating_rem_usd
+            if st.button(f"Move {sym} to Archive", key=f"arch_{strat_key}_{sym}"):
+                close_time_str = trade.get('close_time_str', now_cairo().strftime('%Y-%m-%d %I:%M:%S %p'))
                 state['closed_trades'].append({
-                    'symbol': display_sym,
+                    'symbol': sym,
                     'side': side,
-                    'mode': f"{trade['mode']} ({lev}x) - Manual Close",
+                    'mode': f"{trade['mode']} ({lev}x) - {trade.get('close_reason', 'Manual')}",
                     'entry': trade['entry'],
-                    'close_price': live_price,
-                    'net_pnl_usd': total_est_usd,
-                    'final_pnl': est_roi_pct,
+                    'close_price': display_price,
+                    'net_pnl_usd': display_usd,
+                    'final_pnl': display_roi,
                     'open_time': trade.get('open_time', 'N/A'),
                     'close_time': close_time_str,
                     'duration': duration_str
                 })
-                state['cooldowns'][sym] = time.time() + (60 * 60)
+                if not is_closed:
+                    state['cooldowns'][sym] = time.time() + (60 * 60)
                 state['active_trades'].pop(sym, None)
                 save_data()
                 st.rerun()
 
     st.markdown("---")
-    st.markdown("### 📁 Closed Trades History (Auto-Archived)")
+    st.markdown("### 📁 Closed Trades History")
     if not state['closed_trades']:
         st.info("No closed trades in archive yet.")
     else:
@@ -840,7 +718,7 @@ def render_arena_tab(state, strat_key, live_prices, radar_rows, default_margin, 
             orig_idx = len(state['closed_trades']) - 1 - idx
             net_usd = ct.get('net_pnl_usd', 0.0)
             c_color = "#00ff00" if net_usd >= 0 else "#ff4b4b"
-            with st.expander(f"Closed: {clean_sym(ct['symbol'])} | {ct['side']} | Net: ${net_usd:+.2f} ({ct['final_pnl']:+.1f}%)"):
+            with st.expander(f"Closed: {ct['symbol']} | {ct['side']} | Net: ${net_usd:+.2f} ({ct['final_pnl']:+.1f}%)"):
                 st.markdown(f"""
                 - **Mode:** {ct['mode']}
                 - **Entry:** ${ct['entry']:.4f} → **Close:** ${ct['close_price']:.4f}
@@ -859,23 +737,21 @@ def render_arena_tab(state, strat_key, live_prices, radar_rows, default_margin, 
 # ==========================================
 # 6. الشريط الجانبي (Sidebar)
 # ==========================================
-st.sidebar.markdown("### ⚙️ Active Arena Settings (ATR + Dual TP)")
+st.sidebar.markdown("### ⚙️ Active Arena Settings (LONG Guarded)")
 if is_cloud_configured():
     if st.session_state.get('cloud_sync_error'):
         st.sidebar.warning(f"⚠️ Cloud Sync Issue: {st.session_state['cloud_sync_error']}")
     else:
         sync_t = st.session_state.get('last_cloud_sync') or "Ready"
         st.sidebar.success(f"☁️ Cloud Memory: Synced ({sync_t})")
-else:
-    st.sidebar.info("💾 Local Storage Mode (Configure st.secrets for JSONBin)")
 
 if st.sidebar.button("☁️ Force Cloud Sync Now"):
     save_data()
     st.rerun()
 
-st.sidebar.caption("🌊 SL = 1.5x ATR (0.6%–2.5%)")
-st.sidebar.caption("🎯 TP1 = 1.2x SL (50%) + BE Lock | 🚀 TP2 = 2.5x SL (50%)")
-st.sidebar.caption("🚫 SMC Disabled | Live Futures (:USDT) Feed")
+st.sidebar.caption("🎯 Target: +2.2% (+$0.53) | SL: -1.1% (-$0.30)")
+st.sidebar.caption("🛡️ Breakeven Lock at +1.1% | Max 2 Trades/Strategy")
+st.sidebar.caption("🚫 SMC Disabled | LONG Guarded + Range Balanced")
 
 trade_margin = st.sidebar.number_input("Margin / Trade ($):", min_value=1.0, value=5.0, step=0.5)
 trade_leverage = st.sidebar.slider("Leverage (x):", min_value=1, max_value=20, value=5)
@@ -905,25 +781,35 @@ def live_arena_dashboard():
     pb_state = st.session_state.bot_data['pullback']
     rng_state = st.session_state.bot_data['range']
 
-    df_btc_1h = fetch_ohlcv_df('BTC/USDT:USDT', '1h', limit=200)
+    df_btc_1h = fetch_ohlcv_df('BTC/USDT', '1h', limit=80)
     btc_regime, btc_price = get_btc_regime(df_btc_1h)
     btc_badge = "🟢 BULLISH" if btc_regime == 'BULLISH' else ("🔴 BEARISH" if btc_regime == 'BEARISH' else "🟡 NEUTRAL")
-    st.info(f"🛡️ **BTC Futures Guard (1H):** BTC is **{btc_badge}** (${btc_price:,.1f}) — Strict LONG confirmation active; blocking counter-trend entries.")
+    st.info(f"🛡️ **BTC Market Guard (1H):** BTC is **{btc_badge}** (${btc_price:,.1f}) — Strict LONG confirmation active; Range balanced for neutral markets.")
 
-    live_prices = fetch_all_live_prices(SYMBOLS)
+    needed_syms = (
+        set(bo_state['active_trades'].keys())
+        | set(pb_state['active_trades'].keys())
+        | set(rng_state['active_trades'].keys())
+    )
+    live_prices = {}
+    for sym in needed_syms:
+        try:
+            live_prices[sym] = exchange.fetch_ticker(sym)['last']
+        except Exception:
+            pass
 
     dfs_cache = {}
     for sym in SYMBOLS:
-        dfs_cache[(sym, '15m')] = fetch_ohlcv_df(sym, '15m', limit=200)
-        dfs_cache[(sym, '1h')] = fetch_ohlcv_df(sym, '1h', limit=200)
+        dfs_cache[(sym, '15m')] = fetch_ohlcv_df(sym, '15m', limit=80)
+        dfs_cache[(sym, '1h')] = fetch_ohlcv_df(sym, '1h', limit=80)
 
     c1 = update_strategy_trades(bo_state, live_prices, trade_margin, trade_leverage)
     c2 = update_strategy_trades(pb_state, live_prices, trade_margin, trade_leverage)
     c3 = update_strategy_trades(rng_state, live_prices, trade_margin, trade_leverage)
 
-    bo_radar, c4 = scan_strategy(bo_state, 'breakout', dfs_cache, live_prices, btc_regime, trade_margin, trade_leverage)
-    pb_radar, c5 = scan_strategy(pb_state, 'pullback', dfs_cache, live_prices, btc_regime, trade_margin, trade_leverage)
-    rng_radar, c6 = scan_strategy(rng_state, 'range', dfs_cache, live_prices, btc_regime, trade_margin, trade_leverage)
+    bo_radar, c4 = scan_strategy(bo_state, 'breakout', dfs_cache, btc_regime, trade_margin, trade_leverage)
+    pb_radar, c5 = scan_strategy(pb_state, 'pullback', dfs_cache, btc_regime, trade_margin, trade_leverage)
+    rng_radar, c6 = scan_strategy(rng_state, 'range', dfs_cache, btc_regime, trade_margin, trade_leverage)
 
     if any([c1, c2, c3, c4, c5, c6]):
         save_data()
@@ -945,7 +831,7 @@ def live_arena_dashboard():
     pb_crown = " 🏆 Leading" if (pb_bal == max_bal and pb_bal > start_cap) else ""
     rng_crown = " 🏆 Leading" if (rng_bal == max_bal and rng_bal > start_cap) else ""
 
-    st.markdown("### 📊 Live Scoreboard (ATR + Dual TP)")
+    st.markdown("### 📊 Live Scoreboard (SMC Removed)")
     col1, col2, col3 = st.columns(3)
     with col1:
         b_col = "#00ff00" if bo_net >= 0 else "#ff4b4b"
@@ -978,30 +864,4 @@ def live_arena_dashboard():
             f"<b style='font-size:15px;'>🔄 3. Range Reversion{rng_crown}</b><br>"
             f"<span style='font-size:26px; color:{r_col}; font-weight:bold;'>${rng_bal:.2f}</span> "
             f"<span style='color:{r_col}; font-size:14px;'>({rng_net:+.2f}$)</span><br>"
-            f"<span style='color:#e2e8f0; font-size:12px;'>Active: <b>{rng_act}/{MAX_CONCURRENT_TRADES}</b> | Closed: <b>{rng_tot}</b> ({rng_win}W / {rng_loss}L) | WR: <b>{rng_wr:.0f}%</b></span>"
-            f"</div>",
-            unsafe_allow_html=True
-        )
-
-    st.markdown("---")
-    tab1, tab2, tab3 = st.tabs([
-        f"⚡ Volatility Breakout (${bo_bal:.2f})",
-        f"📈 Trend Pullback (${pb_bal:.2f})",
-        f"🔄 Range Reversion (${rng_bal:.2f})"
-    ])
-
-    with tab1:
-        render_arena_tab(bo_state, 'breakout', live_prices, bo_radar, trade_margin, trade_leverage)
-
-    with tab2:
-        render_arena_tab(pb_state, 'pullback', live_prices, pb_radar, trade_margin, trade_leverage)
-
-    with tab3:
-        render_arena_tab(rng_state, 'range', live_prices, rng_radar, trade_margin, trade_leverage)
-
-    st.markdown("---")
-    st.markdown("### 📅 Daily Performance Tracker (Active Strategies)")
-    daily_df = build_daily_performance_df(st.session_state.bot_data)
-    st.dataframe(daily_df, use_container_width=True, hide_index=True)
-
-live_arena_dashboard()
+            f"<span style='color:#e2e8f0; font-size:12px;'>Active: <b>{rng_act}/{MAX_CONCURRENT_TRADES
