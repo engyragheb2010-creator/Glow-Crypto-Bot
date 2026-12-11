@@ -410,9 +410,10 @@ def evaluate_range_signal(df_15m, df_1h, btc_regime):
     h1_ema20 = float(df_1h['EMA20'].iloc[-2])
     h1_ema50 = float(df_1h['EMA50'].iloc[-2])
 
+    # توسيع هامش الترند على الساعة (1.4% بدل 0.6%) ليناسب تذبذب الكريبتو الطبيعي
     ema_gap = abs(h1_ema20 - h1_ema50) / max(h1_ema50, 1e-9)
-    strong_h1_bull = (h1_close > h1_ema50 * 1.005) and (h1_ema20 > h1_ema50) and (ema_gap > 0.006)
-    strong_h1_bear = (h1_close < h1_ema50 * 0.995) and (h1_ema20 < h1_ema50) and (ema_gap > 0.006)
+    strong_h1_bull = (h1_close > h1_ema50 * 1.010) and (h1_ema20 > h1_ema50) and (ema_gap > 0.014)
+    strong_h1_bear = (h1_close < h1_ema50 * 0.990) and (h1_ema20 < h1_ema50) and (ema_gap > 0.014)
 
     if strong_h1_bull or strong_h1_bear:
         trend_txt = "Strong 1H Bull" if strong_h1_bull else "Strong 1H Bear"
@@ -422,10 +423,14 @@ def evaluate_range_signal(df_15m, df_1h, btc_regime):
     o = float(df_15m['open'].iloc[-2])
     h = float(df_15m['high'].iloc[-2])
     l = float(df_15m['low'].iloc[-2])
+    prev_h = float(df_15m['high'].iloc[-3])
+    prev_l = float(df_15m['low'].iloc[-3])
     rsi = float(df_15m['RSI'].iloc[-2])
 
     bb_up = float(df_15m['BB_UPPER'].iloc[-2])
     bb_low = float(df_15m['BB_LOWER'].iloc[-2])
+    prev_bb_up = float(df_15m['BB_UPPER'].iloc[-3])
+    prev_bb_low = float(df_15m['BB_LOWER'].iloc[-3])
     bb_width = float(df_15m['BB_WIDTH'].iloc[-2])
 
     vol = float(df_15m['volume'].iloc[-2])
@@ -435,22 +440,28 @@ def evaluate_range_signal(df_15m, df_1h, btc_regime):
     candle_range = max(h - l, 1e-9)
     body_ratio = abs(c - o) / candle_range
 
-    if vol_ratio > 1.50:
+    # السماح بفوليوم الارتداد الطبيعي حتى 1.9x ومنع الانفجارات العنيفة فقط
+    if vol_ratio > 1.90:
         return 'NONE', 0.0, f"⚠️ High Vol Spike ({vol_ratio:.1f}x) — Avoid Fade"
 
-    if not (0.010 <= bb_width <= 0.085):
+    if not (0.010 <= bb_width <= 0.095):
         return 'NONE', 0.0, f"📏 Range Width Out ({bb_width*100:.1f}%)"
 
-    if l <= (bb_low * 1.0025) and c > bb_low and c > o and body_ratio >= 0.32 and rsi <= 38:
+    # قبول اللمس في الشمعة الحالية أو السابقة لها مباشرة مع إغلاق ارتدادي واضح
+    touched_lower = (l <= bb_low * 1.0035) or (prev_l <= prev_bb_low * 1.0035)
+    touched_upper = (h >= bb_up * 0.9965) or (prev_h >= prev_bb_up * 0.9965)
+
+    # ضبط RSI ليناسب السوق العرضي (43 للشراء / 57 للبيع)
+    if touched_lower and c > bb_low and c > o and body_ratio >= 0.25 and rsi <= 43:
         if btc_regime == 'BEARISH':
             return 'NONE', 0.0, "🛡️ LONG Blocked: BTC Bearish"
-        score = (50.0 - rsi) + body_ratio
+        score = (52.0 - rsi) + body_ratio
         return 'BUY', score, f"🔄 Range Bounce BUY (RSI {rsi:.1f} | Body {body_ratio*100:.0f}%)"
 
-    if h >= (bb_up * 0.9975) and c < bb_up and c < o and body_ratio >= 0.28 and rsi >= 62:
+    if touched_upper and c < bb_up and c < o and body_ratio >= 0.25 and rsi >= 57:
         if btc_regime == 'BULLISH':
             return 'NONE', 0.0, "🛡️ SHORT Blocked: BTC Bullish"
-        score = (rsi - 50.0) + body_ratio
+        score = (rsi - 48.0) + body_ratio
         return 'SELL', score, f"🔄 Range Bounce SELL (RSI {rsi:.1f} | Body {body_ratio*100:.0f}%)"
 
     return 'NONE', 0.0, f"👀 Range Ready — Waiting Band Touch (${bb_low:.4f}–${bb_up:.4f})"
@@ -526,9 +537,29 @@ def calc_stats(state):
     active_count = len(state['active_trades'])
     return total, wins, losses, win_rate, active_count
 
-def build_strategy_readiness_df(bot_data):
+def _parse_trade_date(dt_str):
+    if not dt_str or dt_str == "N/A":
+        return None
+    for fmt in ("%Y-%m-%d %I:%M:%S %p", "%Y-%m-%d %H:%M:%S"):
+        try:
+            return datetime.strptime(dt_str.strip(), fmt).date()
+        except ValueError:
+            continue
+    return None
+
+def filter_closed_trades_by_date(closed_trades, start_date=None):
+    if start_date is None:
+        return closed_trades
+    filtered = []
+    for t in closed_trades:
+        t_date = _parse_trade_date(t.get("close_time")) or _parse_trade_date(t.get("open_time"))
+        if t_date is not None and t_date >= start_date:
+            filtered.append(t)
+    return filtered
+
+def build_strategy_readiness_df(bot_data, start_date=None, target_sample=20):
     """
-    يبني جدول تقييم الجاهزية للتفعيل الفعلي لكل استراتيجية:
+    يبني جدول تقييم الجاهزية للتفعيل الفعلي لكل استراتيجية بداية من start_date:
     Profit Factor + متوسط الربح/الخسارة + نسبة الوصول لـ TP2 + أقصى سلسلة خسائر متتالية.
     """
     strat_labels = {
@@ -539,7 +570,8 @@ def build_strategy_readiness_df(bot_data):
     rows = []
     for strat_key in ACTIVE_STRATEGIES:
         state = bot_data.get(strat_key, {})
-        closed = state.get('closed_trades', [])
+        raw_closed = state.get('closed_trades', [])
+        closed = filter_closed_trades_by_date(raw_closed, start_date)
         total = len(closed)
 
         if total == 0:
@@ -591,11 +623,11 @@ def build_strategy_readiness_df(bot_data):
             else:
                 curr_streak = 0
 
-        if total < 15:
-            readiness = f"⏳ عينة صغيرة ({total}/15 صفقة)"
-        elif pf_val >= 1.40 and max_streak <= 3:
+        if total < target_sample:
+            readiness = f"⏳ عينة التقييم ({total}/{target_sample} صفقة)"
+        elif pf_val >= 1.50 and max_streak <= 3:
             readiness = "🟢 جاهزة للتفعيل (Live Ready)"
-        elif pf_val >= 1.20:
+        elif pf_val >= 1.25:
             readiness = "🟡 مقبولة (تحتاج مراقبة)"
         else:
             readiness = "🔴 غير جاهزة (تُؤجَّل)"
@@ -622,7 +654,7 @@ def _extract_weekday_from_str(dt_str):
             continue
     return None
 
-def build_daily_performance_df(bot_data):
+def build_daily_performance_df(bot_data, start_date=None):
     stats = {
         day: {"trades": 0, "wins": 0, "losses": 0, "be": 0, "net_usd": 0.0}
         for day in DAY_ORDER
@@ -630,7 +662,8 @@ def build_daily_performance_df(bot_data):
 
     for strat_key in ACTIVE_STRATEGIES:
         state = bot_data.get(strat_key, {})
-        for ct in state.get("closed_trades", []):
+        closed = filter_closed_trades_by_date(state.get("closed_trades", []), start_date)
+        for ct in closed:
             day_name = _extract_weekday_from_str(ct.get("close_time")) or _extract_weekday_from_str(ct.get("open_time"))
             if day_name not in stats:
                 continue
@@ -1080,6 +1113,18 @@ trade_leverage = st.sidebar.slider("Leverage (x):", min_value=1, max_value=20, v
 st.sidebar.markdown("---")
 start_cap = st.sidebar.number_input("Starting Capital per Strategy ($):", min_value=5.0, value=20.0, step=1.0)
 
+st.sidebar.markdown("---")
+st.sidebar.markdown("### 📅 فلتر تقييم النسخة المعدّلة")
+use_date_filter = st.sidebar.checkbox("تفعيل فلتر تاريخ البداية (فصل القديم)", value=True)
+eval_start_date = st.sidebar.date_input(
+    "تاريخ بداية التقييم:",
+    value=datetime(2026, 12, 11).date(),
+    disabled=not use_date_filter
+)
+target_sample_size = st.sidebar.number_input("عدد الصفقات المطلوب للحكم:", min_value=5, max_value=100, value=20, step=5)
+active_filter_date = eval_start_date if use_date_filter else None
+
+st.sidebar.markdown("---")
 if st.sidebar.button("🔄 Reset Active Strategies"):
     st.session_state.bot_data = get_default_data(start_cap)
     save_data()
@@ -1186,9 +1231,15 @@ def live_arena_dashboard():
             unsafe_allow_html=True
         )
 
+    filter_badge = f" (من تاريخ {active_filter_date})" if active_filter_date else " (كل التاريخ)"
+
     st.markdown("---")
-    st.markdown("### 🏆 Strategy Readiness & Profit Factor Analysis")
-    readiness_df = build_strategy_readiness_df(st.session_state.bot_data)
+    st.markdown(f"### 🏆 Strategy Readiness & Profit Factor Analysis{filter_badge}")
+    readiness_df = build_strategy_readiness_df(
+        st.session_state.bot_data,
+        start_date=active_filter_date,
+        target_sample=target_sample_size
+    )
     st.dataframe(readiness_df, use_container_width=True, hide_index=True)
 
     st.markdown("---")
@@ -1208,8 +1259,8 @@ def live_arena_dashboard():
         render_arena_tab(rng_state, 'range', live_prices, rng_radar, trade_margin, trade_leverage)
 
     st.markdown("---")
-    st.markdown("### 📅 Daily Performance Tracker (Active Strategies)")
-    daily_df = build_daily_performance_df(st.session_state.bot_data)
+    st.markdown(f"### 📅 Daily Performance Tracker{filter_badge}")
+    daily_df = build_daily_performance_df(st.session_state.bot_data, start_date=active_filter_date)
     st.dataframe(daily_df, use_container_width=True, hide_index=True)
 
 live_arena_dashboard()
