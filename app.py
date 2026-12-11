@@ -89,6 +89,17 @@ def normalize_data(raw_data, default_start_cap=20.0):
             for field, val in get_default_strategy_state(default_start_cap).items():
                 if field not in st_obj:
                     st_obj[field] = val
+            # توافق مع الصفقات المفتوحة المحفوظة بنظام tp1/tp2 القديم
+            for sym, tr in st_obj.get('active_trades', {}).items():
+                if isinstance(tr, dict) and 'entry' in tr:
+                    entry = float(tr['entry'])
+                    side = tr.get('side', 'BUY')
+                    if 'tp' not in tr or tr['tp'] is None:
+                        tr['tp'] = tr.get('tp2') or tr.get('tp1') or (
+                            entry * 1.022 if side == 'BUY' else entry * 0.978
+                        )
+                    if 'sl' not in tr or tr['sl'] is None:
+                        tr['sl'] = entry * 0.989 if side == 'BUY' else entry * 1.011
             res[strat_key] = st_obj
         else:
             res[strat_key] = get_default_strategy_state(default_start_cap)
