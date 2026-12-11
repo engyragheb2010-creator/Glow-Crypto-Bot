@@ -503,7 +503,7 @@ def evaluate_pullback_signal(df_15m, df_1h, btc_regime):
     return 'NONE', 0.0, "⏳ Waiting Pullback"
 
 # ==========================================
-# 5. دوال الإدارة والتحديث (ATR + TP1/TP2 + فحص الذيول + Auto Archive)
+# 5. دوال الإدارة والتحديث (ATR + TP1/TP2 + فحص الذيول + تقييم الجاهزية)
 # ==========================================
 def format_duration(seconds):
     mins = max(0, int(seconds // 60))
@@ -525,6 +525,92 @@ def calc_stats(state):
     win_rate = (wins / total * 100) if total > 0 else 0.0
     active_count = len(state['active_trades'])
     return total, wins, losses, win_rate, active_count
+
+def build_strategy_readiness_df(bot_data):
+    """
+    يبني جدول تقييم الجاهزية للتفعيل الفعلي لكل استراتيجية:
+    Profit Factor + متوسط الربح/الخسارة + نسبة الوصول لـ TP2 + أقصى سلسلة خسائر متتالية.
+    """
+    strat_labels = {
+        'breakout': "⚡ Volatility Breakout",
+        'pullback': "📈 Trend Pullback",
+        'range': "🔄 Range Reversion",
+    }
+    rows = []
+    for strat_key in ACTIVE_STRATEGIES:
+        state = bot_data.get(strat_key, {})
+        closed = state.get('closed_trades', [])
+        total = len(closed)
+
+        if total == 0:
+            rows.append({
+                "⚔️ Strategy": strat_labels[strat_key],
+                "📊 Closed": 0,
+                "⚖️ Profit Factor": "—",
+                "💵 Avg Win / Loss": "—",
+                "🚀 TP2 Hit %": "—",
+                "📉 Max Loss Streak": "—",
+                "🚦 Live Readiness": "⏳ في انتظار صفقات مغلقة",
+            })
+            continue
+
+        wins_pnl = [float(t.get('net_pnl_usd', 0.0) or 0.0) for t in closed if float(t.get('net_pnl_usd', 0.0) or 0.0) > 0]
+        losses_pnl = [float(t.get('net_pnl_usd', 0.0) or 0.0) for t in closed if float(t.get('net_pnl_usd', 0.0) or 0.0) < 0]
+
+        gross_profit = sum(wins_pnl)
+        gross_loss = abs(sum(losses_pnl))
+
+        if gross_loss > 0:
+            pf_val = gross_profit / gross_loss
+            pf_disp = f"{pf_val:.2f}"
+        elif gross_profit > 0:
+            pf_val = 99.0
+            pf_disp = "∞ (No Loss)"
+        else:
+            pf_val = 0.0
+            pf_disp = "0.00"
+
+        avg_win = (gross_profit / len(wins_pnl)) if wins_pnl else 0.0
+        avg_loss = (gross_loss / len(losses_pnl)) if losses_pnl else 0.0
+        avg_wl_disp = f"+${avg_win:.2f} / -${avg_loss:.2f}"
+
+        tp2_hits = sum(
+            1 for t in closed
+            if "TP2 Hit" in str(t.get('mode', '')) or "Full Target Hit" in str(t.get('mode', ''))
+        )
+        tp2_rate = (tp2_hits / total) * 100.0
+
+        max_streak = 0
+        curr_streak = 0
+        for t in closed:
+            net_v = float(t.get('net_pnl_usd', 0.0) or 0.0)
+            if net_v < -0.005:
+                curr_streak += 1
+                if curr_streak > max_streak:
+                    max_streak = curr_streak
+            else:
+                curr_streak = 0
+
+        if total < 15:
+            readiness = f"⏳ عينة صغيرة ({total}/15 صفقة)"
+        elif pf_val >= 1.40 and max_streak <= 3:
+            readiness = "🟢 جاهزة للتفعيل (Live Ready)"
+        elif pf_val >= 1.20:
+            readiness = "🟡 مقبولة (تحتاج مراقبة)"
+        else:
+            readiness = "🔴 غير جاهزة (تُؤجَّل)"
+
+        rows.append({
+            "⚔️ Strategy": strat_labels[strat_key],
+            "📊 Closed": total,
+            "⚖️ Profit Factor": pf_disp,
+            "💵 Avg Win / Loss": avg_wl_disp,
+            "🚀 TP2 Hit %": f"{tp2_rate:.0f}%",
+            "📉 Max Loss Streak": max_streak,
+            "🚦 Live Readiness": readiness,
+        })
+
+    return pd.DataFrame(rows)
 
 def _extract_weekday_from_str(dt_str):
     if not dt_str or dt_str == "N/A":
@@ -1099,6 +1185,11 @@ def live_arena_dashboard():
             f"</div>",
             unsafe_allow_html=True
         )
+
+    st.markdown("---")
+    st.markdown("### 🏆 Strategy Readiness & Profit Factor Analysis")
+    readiness_df = build_strategy_readiness_df(st.session_state.bot_data)
+    st.dataframe(readiness_df, use_container_width=True, hide_index=True)
 
     st.markdown("---")
     tab1, tab2, tab3 = st.tabs([
