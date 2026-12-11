@@ -864,4 +864,30 @@ def live_arena_dashboard():
             f"<b style='font-size:15px;'>🔄 3. Range Reversion{rng_crown}</b><br>"
             f"<span style='font-size:26px; color:{r_col}; font-weight:bold;'>${rng_bal:.2f}</span> "
             f"<span style='color:{r_col}; font-size:14px;'>({rng_net:+.2f}$)</span><br>"
-            f"<span style='color:#e2e8f0; font-size:12px;'>Active: <b>{rng_act}/{MAX_CONCURRENT_TRADES
+            f"<span style='color:#e2e8f0; font-size:12px;'>Active: <b>{rng_act}/{MAX_CONCURRENT_TRADES}</b> | Closed: <b>{rng_tot}</b> ({rng_win}W / {rng_loss}L) | WR: <b>{rng_wr:.0f}%</b></span>"
+            f"</div>",
+            unsafe_allow_html=True
+        )
+
+    st.markdown("---")
+    tab1, tab2, tab3 = st.tabs([
+        f"⚡ Volatility Breakout (${bo_bal:.2f})",
+        f"📈 Trend Pullback (${pb_bal:.2f})",
+        f"🔄 Range Reversion (${rng_bal:.2f})"
+    ])
+
+    with tab1:
+        render_arena_tab(bo_state, 'breakout', live_prices, bo_radar, trade_margin, trade_leverage)
+
+    with tab2:
+        render_arena_tab(pb_state, 'pullback', live_prices, pb_radar, trade_margin, trade_leverage)
+
+    with tab3:
+        render_arena_tab(rng_state, 'range', live_prices, rng_radar, trade_margin, trade_leverage)
+
+    st.markdown("---")
+    st.markdown("### 📅 Daily Performance Tracker (Active Strategies)")
+    daily_df = build_daily_performance_df(st.session_state.bot_data)
+    st.dataframe(daily_df, use_container_width=True, hide_index=True)
+
+live_arena_dashboard()
