@@ -3,6 +3,7 @@ import ccxt
 import pandas as pd
 import numpy as np
 import requests
+import shutil
 import time
 import json
 import os
@@ -20,15 +21,18 @@ def now_cairo():
     return datetime.now(CAIRO_TZ)
 
 # ==========================================
-# 0. إعداد سجل الأحداث المنظم (Structured Logging)
+# 0. إعداد سجل الأحداث المنظم والأرشفة (Structured Logging & Archiving)
 # ==========================================
+LOG_FILE = "paper_arena.log"
+ARCHIVE_DIR = "logs_archive"
+
 def setup_logger():
     logger = logging.getLogger("sniper_paper_arena")
     if not logger.handlers:
         logger.setLevel(logging.INFO)
         fmt = logging.Formatter("%(asctime)s | %(levelname)s | %(message)s")
         try:
-            fh = RotatingFileHandler("paper_arena.log", maxBytes=2_000_000, backupCount=3, encoding="utf-8")
+            fh = RotatingFileHandler(LOG_FILE, maxBytes=2_000_000, backupCount=3, encoding="utf-8")
             fh.setFormatter(fmt)
             logger.addHandler(fh)
         except Exception:
@@ -39,6 +43,45 @@ def setup_logger():
     return logger
 
 logger = setup_logger()
+
+def archive_and_reset_log():
+    """
+    يؤرشف ملف paper_arena.log الحالي داخل مجلد logs_archive مع طابع زمني،
+    ثم يفرّغ الملف الحالي بأمان (متوافق مع Windows و Linux) لبدء جولة جديدة.
+    """
+    archived_path = None
+    ts_tag = now_cairo().strftime("%Y-%m-%d_%H-%M-%S")
+
+    # إغلاق FileHandler مؤقتاً لتجنب قفل الملف على نظام Windows أثناء النسخ/التفريغ
+    for handler in list(logger.handlers):
+        if isinstance(handler, RotatingFileHandler):
+            handler.flush()
+            handler.close()
+            logger.removeHandler(handler)
+
+    try:
+        if os.path.exists(LOG_FILE) and os.path.getsize(LOG_FILE) > 0:
+            os.makedirs(ARCHIVE_DIR, exist_ok=True)
+            archived_path = os.path.join(ARCHIVE_DIR, f"paper_arena_{ts_tag}.log")
+            shutil.copy2(LOG_FILE, archived_path)
+
+        # تفريغ ملف اللوج الحالي لبدء تسجيل نظيف
+        with open(LOG_FILE, "w", encoding="utf-8") as f:
+            f.write("")
+    except Exception as e:
+        print(f"Log archive warning: {e}")
+
+    # إعادة ربط FileHandler بالملف الجديد النظيف
+    fmt = logging.Formatter("%(asctime)s | %(levelname)s | %(message)s")
+    try:
+        fh = RotatingFileHandler(LOG_FILE, maxBytes=2_000_000, backupCount=3, encoding="utf-8")
+        fh.setFormatter(fmt)
+        logger.addHandler(fh)
+    except Exception:
+        pass
+
+    logger.info(f"=== NEW ARENA SESSION STARTED (Previous log archived to: {archived_path or 'None'}) ===")
+    return archived_path
 
 # ==========================================
 # 1. إعدادات الشاشة والربط السحابي (JSONBin)
@@ -387,7 +430,7 @@ def evaluate_breakout_signal(df_15m, df_1h, btc_regime):
     rsi = float(df_15m['RSI'].iloc[-2])
 
     recent_min_width = float(df_15m['BB_WIDTH'].iloc[-9:-2].min())
-    is_squeezed = recent_min_width <= 0.038
+    is_squeezed = recent_min_width <= 0.042
 
     vol_ratio = (vol / vol_avg) if vol_avg > 0 else 0.0
     candle_range = max(h - l, 1e-9)
@@ -398,30 +441,30 @@ def evaluate_breakout_signal(df_15m, df_1h, btc_regime):
     h1_ema50 = float(df_1h['EMA50'].iloc[-2])
 
     if not is_squeezed:
-        return 'NONE', 0.0, f"😴 No Squeeze (BB {recent_min_width*100:.1f}% > 3.8%)"
+        return 'NONE', 0.0, f"😴 No Squeeze (BB {recent_min_width*100:.1f}% > 4.2%)"
 
-    if vol_ratio < 1.3:
-        return 'NONE', 0.0, f"👀 Squeezed ({recent_min_width*100:.1f}%) — Low Vol ({vol_ratio:.1f}x < 1.3x)"
+    if vol_ratio < 1.25:
+        return 'NONE', 0.0, f"👀 Squeezed ({recent_min_width*100:.1f}%) — Low Vol ({vol_ratio:.1f}x < 1.25x)"
 
     if c > box_up and c > o:
-        if body_ratio < 0.50:
-            return 'NONE', 0.0, f"🕯️ Weak LONG Break Body ({body_ratio*100:.0f}% < 50%)"
-        if not (50 <= rsi <= 75):
+        if body_ratio < 0.48:
+            return 'NONE', 0.0, f"🕯️ Weak LONG Break Body ({body_ratio*100:.0f}% < 48%)"
+        if not (50 <= rsi <= 78):
             return 'NONE', 0.0, f"📊 LONG RSI Out of Range ({rsi:.1f})"
         if not (h1_close > h1_ema50 and h1_close > h1_ema20):
             return 'NONE', 0.0, "🛡️ LONG Blocked: Weak 1H Trend"
-        if btc_regime != 'BULLISH':
-            return 'NONE', 0.0, "🛡️ LONG Blocked: BTC Not Strongly Bullish"
+        if btc_regime == 'BEARISH':
+            return 'NONE', 0.0, "🛡️ LONG Blocked: BTC Bearish"
         score = vol_ratio + body_ratio
         return 'BUY', score, f"⚡ Breakout BUY (Vol {vol_ratio:.1f}x | Body {body_ratio*100:.0f}%)"
 
     if c < box_low and c < o:
-        if body_ratio < 0.45:
-            return 'NONE', 0.0, f"🕯️ Weak Break Body ({body_ratio*100:.0f}% < 45%)"
-        if not (24 <= rsi <= 54):
+        if body_ratio < 0.48:
+            return 'NONE', 0.0, f"🕯️ Weak Break Body ({body_ratio*100:.0f}% < 48%)"
+        if not (22 <= rsi <= 54):
             return 'NONE', 0.0, f"📊 RSI Out of Range ({rsi:.1f})"
-        if h1_close >= h1_ema50:
-            return 'NONE', 0.0, "🛡️ Blocked by 1H Uptrend"
+        if not (h1_close < h1_ema50 and h1_close < h1_ema20):
+            return 'NONE', 0.0, "🛡️ Blocked by 1H Trend"
         if btc_regime == 'BULLISH':
             return 'NONE', 0.0, "🛡️ Blocked by BTC Bullish"
         score = vol_ratio + body_ratio
@@ -507,7 +550,11 @@ def evaluate_pullback_signal(df_15m, df_1h, btc_regime):
     o = float(df_15m['open'].iloc[-2])
     h = float(df_15m['high'].iloc[-2])
     l = float(df_15m['low'].iloc[-2])
+    prev_h = float(df_15m['high'].iloc[-3])
+    prev_l = float(df_15m['low'].iloc[-3])
+
     ema20 = float(df_15m['EMA20'].iloc[-2])
+    prev_ema20 = float(df_15m['EMA20'].iloc[-3])
     rsi = float(df_15m['RSI'].iloc[-2])
     vol = float(df_15m['volume'].iloc[-2])
     vol_avg = float(df_15m['VOL_SMA20'].iloc[-2])
@@ -517,10 +564,10 @@ def evaluate_pullback_signal(df_15m, df_1h, btc_regime):
     body_ratio = abs(c - o) / candle_range
 
     if h1_bull:
-        if btc_regime != 'BULLISH':
-            return 'NONE', 0.0, "🛡️ LONG Blocked: BTC Not Bullish"
-        touched_ema = l <= (ema20 * 1.0015) and c > (ema20 * 1.001)
-        if touched_ema and c > o and body_ratio >= 0.42 and vol_ratio >= 1.15 and 46 <= rsi <= 62:
+        if btc_regime == 'BEARISH':
+            return 'NONE', 0.0, "🛡️ LONG Blocked: BTC Bearish"
+        touched_ema = (l <= ema20 * 1.002) or (prev_l <= prev_ema20 * 1.002)
+        if touched_ema and c > (ema20 * 1.0005) and c > o and body_ratio >= 0.35 and vol_ratio >= 1.0 and 43 <= rsi <= 64:
             score = (65.0 - abs(rsi - 52.0)) + body_ratio
             return 'BUY', score, f"📈 EMA20 Pullback BUY (RSI {rsi:.1f} | Vol {vol_ratio:.1f}x)"
         return 'NONE', 0.0, f"👀 1H Bull — Watching Confirmed Pullback ~ ${ema20:.4f}"
@@ -528,17 +575,17 @@ def evaluate_pullback_signal(df_15m, df_1h, btc_regime):
     if h1_bear:
         if btc_regime == 'BULLISH':
             return 'NONE', 0.0, "🛡️ Blocked by BTC Bullish"
-        touched_ema = h >= (ema20 * 0.9975) and c < ema20
-        if touched_ema and c < o and body_ratio >= 0.30 and 38 <= rsi <= 60:
-            score = (65.0 - abs(rsi - 50.0)) + body_ratio
-            return 'SELL', score, f"📉 EMA20 Pullback SELL (RSI {rsi:.1f} | Body {body_ratio*100:.0f}%)"
+        touched_ema = (h >= ema20 * 0.998) or (prev_h >= prev_ema20 * 0.998)
+        if touched_ema and c < (ema20 * 0.9995) and c < o and body_ratio >= 0.35 and vol_ratio >= 1.0 and 36 <= rsi <= 57:
+            score = (65.0 - abs(rsi - 48.0)) + body_ratio
+            return 'SELL', score, f"📉 EMA20 Pullback SELL (RSI {rsi:.1f} | Vol {vol_ratio:.1f}x)"
         return 'NONE', 0.0, f"👀 1H Bear — Watching Pullback ~ ${ema20:.4f}"
 
     return 'NONE', 0.0, "⏳ Waiting Pullback"
 
 def evaluate_scalp_signal(df_5m, df_15m, btc_regime):
     """
-    استراتيجية سكالبينج سريع على فريم 5 دقائق (EMA21 + VWAP + RSI7)
+    استراتيجية سكالبينج سريع على فريم 5 دقائق (EMA21 / VWAP + RSI7)
     مع فلتر اتجاه EMA50 على فريم 15 دقيقة.
     """
     if df_5m is None or df_15m is None or len(df_5m) < 40 or len(df_15m) < 55:
@@ -551,9 +598,14 @@ def evaluate_scalp_signal(df_5m, df_15m, btc_regime):
     o = float(df_5m['open'].iloc[-2])
     h = float(df_5m['high'].iloc[-2])
     l = float(df_5m['low'].iloc[-2])
+    prev_h = float(df_5m['high'].iloc[-3])
+    prev_l = float(df_5m['low'].iloc[-3])
+
     ema21 = float(df_5m['EMA21'].iloc[-2])
+    prev_ema21 = float(df_5m['EMA21'].iloc[-3])
     vwap = float(df_5m['VWAP'].iloc[-2])
     rsi7 = float(df_5m['RSI7'].iloc[-2])
+    prev_rsi7 = float(df_5m['RSI7'].iloc[-3])
 
     vol = float(df_5m['volume'].iloc[-2])
     vol_avg = float(df_5m['VOL_SMA20'].iloc[-2])
@@ -562,28 +614,32 @@ def evaluate_scalp_signal(df_5m, df_15m, btc_regime):
     candle_range = max(h - l, 1e-9)
     body_ratio = abs(c - o) / candle_range
 
-    if vol_ratio < 0.85:
+    if vol_ratio < 0.80:
         return 'NONE', 0.0, f"😴 Low 5m Liquidity ({vol_ratio:.1f}x)"
 
-    support_zone = min(ema21, vwap)
-    resist_zone = max(ema21, vwap)
+    support_zone = max(ema21, vwap) if abs(ema21 - vwap) / max(c, 1e-9) < 0.008 else ema21
+    resist_zone = min(ema21, vwap) if abs(ema21 - vwap) / max(c, 1e-9) < 0.008 else ema21
 
-    # 1. سكالبينج شراء: 15m صاعد + لمس EMA21/VWAP + تشبع بيعي سريع RSI7 <= 36
+    # 1. سكالبينج شراء: 15m صاعد + لمس الدعم في آخر شمعتين + شمعة ارتداد خضراء
     if m15_close > m15_ema50:
         if btc_regime == 'BEARISH':
             return 'NONE', 0.0, "🛡️ Scalp LONG Blocked: BTC Bearish"
-        if l <= (support_zone * 1.0015) and c > ema21 and c > o and body_ratio >= 0.30 and rsi7 <= 36:
-            score = (45.0 - rsi7) + body_ratio + (vol_ratio * 0.5)
-            return 'BUY', score, f"🚀 5m Scalp BUY (RSI7 {rsi7:.1f} | VWAP/EMA Bounce)"
+        touched_sup = (l <= support_zone * 1.0015) or (prev_l <= prev_ema21 * 1.0015)
+        oversold_dip = (rsi7 <= 48) or (prev_rsi7 <= 40)
+        if touched_sup and c > ema21 and c > o and body_ratio >= 0.28 and oversold_dip:
+            score = (55.0 - min(rsi7, prev_rsi7)) + body_ratio + (vol_ratio * 0.5)
+            return 'BUY', score, f"🚀 5m Scalp BUY (RSI7 {rsi7:.1f} | EMA21/VWAP Bounce)"
         return 'NONE', 0.0, f"👀 15m Bull — Watching 5m Dip ~ ${support_zone:.4f} (RSI7 {rsi7:.0f})"
 
-    # 2. سكالبينج بيع: 15m هابط + لمس EMA21/VWAP + تشبع شرائي سريع RSI7 >= 64
+    # 2. سكالبينج بيع: 15m هابط + لمس المقاومة في آخر شمعتين + شمعة رفض حمراء
     if m15_close < m15_ema50:
         if btc_regime == 'BULLISH':
             return 'NONE', 0.0, "🛡️ Scalp SHORT Blocked: BTC Bullish"
-        if h >= (resist_zone * 0.9985) and c < ema21 and c < o and body_ratio >= 0.30 and rsi7 >= 64:
-            score = (rsi7 - 55.0) + body_ratio + (vol_ratio * 0.5)
-            return 'SELL', score, f"🚀 5m Scalp SELL (RSI7 {rsi7:.1f} | VWAP/EMA Reject)"
+        touched_res = (h >= resist_zone * 0.9985) or (prev_h >= prev_ema21 * 0.9985)
+        overbought_pop = (rsi7 >= 52) or (prev_rsi7 >= 60)
+        if touched_res and c < ema21 and c < o and body_ratio >= 0.28 and overbought_pop:
+            score = (max(rsi7, prev_rsi7) - 45.0) + body_ratio + (vol_ratio * 0.5)
+            return 'SELL', score, f"🚀 5m Scalp SELL (RSI7 {rsi7:.1f} | EMA21/VWAP Reject)"
         return 'NONE', 0.0, f"👀 15m Bear — Watching 5m Rally ~ ${resist_zone:.4f} (RSI7 {rsi7:.0f})"
 
     return 'NONE', 0.0, "⏳ Waiting 5m Scalp Setup"
@@ -1230,7 +1286,7 @@ st.sidebar.markdown("### 📅 فلتر تقييم النسخة المعدّلة"
 use_date_filter = st.sidebar.checkbox("تفعيل فلتر تاريخ البداية (فصل القديم)", value=True)
 eval_start_date = st.sidebar.date_input(
     "تاريخ بداية التقييم:",
-    value=datetime(2026, 12, 11).date(),
+    value=now_cairo().date(),
     disabled=not use_date_filter
 )
 target_sample_size = st.sidebar.number_input("عدد الصفقات المطلوب للحكم:", min_value=5, max_value=100, value=20, step=5)
@@ -1238,9 +1294,13 @@ active_filter_date = eval_start_date if use_date_filter else None
 
 st.sidebar.markdown("---")
 if st.sidebar.button("🔄 Reset Active Strategies"):
+    archived_file = archive_and_reset_log()
     st.session_state.bot_data = get_default_data(start_cap)
     save_data()
-    st.sidebar.success("Active strategies reset to equal starting capital!")
+    if archived_file:
+        st.sidebar.success(f"Reset complete! Old log archived to: `{archived_file}`")
+    else:
+        st.sidebar.success("Active strategies reset to equal starting capital!")
     st.rerun()
 
 # ==========================================
