@@ -12,6 +12,12 @@ from logging.handlers import RotatingFileHandler
 from datetime import datetime, timezone, timedelta
 
 try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except Exception:
+    pass
+
+try:
     from zoneinfo import ZoneInfo
     CAIRO_TZ = ZoneInfo("Africa/Cairo")
 except Exception:
@@ -52,7 +58,6 @@ def archive_and_reset_log():
     archived_path = None
     ts_tag = now_cairo().strftime("%Y-%m-%d_%H-%M-%S")
 
-    # إغلاق FileHandler مؤقتاً لتجنب قفل الملف على نظام Windows أثناء النسخ/التفريغ
     for handler in list(logger.handlers):
         if isinstance(handler, RotatingFileHandler):
             handler.flush()
@@ -65,13 +70,11 @@ def archive_and_reset_log():
             archived_path = os.path.join(ARCHIVE_DIR, f"paper_arena_{ts_tag}.log")
             shutil.copy2(LOG_FILE, archived_path)
 
-        # تفريغ ملف اللوج الحالي لبدء تسجيل نظيف
         with open(LOG_FILE, "w", encoding="utf-8") as f:
             f.write("")
     except Exception as e:
-        print(f"Log archive warning: {e}")
+        logger.warning(f"Log archive warning: {e}")
 
-    # إعادة ربط FileHandler بالملف الجديد النظيف
     fmt = logging.Formatter("%(asctime)s | %(levelname)s | %(message)s")
     try:
         fh = RotatingFileHandler(LOG_FILE, maxBytes=2_000_000, backupCount=3, encoding="utf-8")
@@ -84,13 +87,22 @@ def archive_and_reset_log():
     return archived_path
 
 # ==========================================
-# 1. إعدادات الشاشة والربط السحابي (JSONBin)
+# 1. إعدادات الشاشة والربط السحابي (JSONBin via Env / Secrets)
 # ==========================================
 st.set_page_config(page_title="4-Strategy Crypto Arena (5x Futures)", layout="wide")
 st.title("⚔️ Sniper Bot — 4-Strategy Arena (5x OKX Futures)")
 
-JSONBIN_BIN_ID = "6b02bc93ffd5d16053d55d5d"
-JSONBIN_API_KEY = "$2a$10$Y2gG93ZSPm0TetpeSZzUJOjJejPRL42P17olP0s3edOSXMlmWCkFi"
+def _get_secret_or_env(key_name):
+    val = os.getenv(key_name, "").strip()
+    if val:
+        return val
+    try:
+        return str(st.secrets.get(key_name, "")).strip()
+    except Exception:
+        return ""
+
+JSONBIN_BIN_ID = _get_secret_or_env("JSONBIN_BIN_ID")
+JSONBIN_API_KEY = _get_secret_or_env("JSONBIN_API_KEY")
 
 # ==========================================
 # 2. إعدادات العملات (OKX Futures) والعمولة والذاكرة
@@ -153,10 +165,7 @@ def get_default_data(start_balance=20.0):
     return data
 
 def is_cloud_configured():
-    return (
-        JSONBIN_BIN_ID and "حطي" not in JSONBIN_BIN_ID
-        and JSONBIN_API_KEY and "حطي" not in JSONBIN_API_KEY
-    )
+    return bool(JSONBIN_BIN_ID and JSONBIN_API_KEY)
 
 def normalize_data(raw_data, default_start_cap=20.0):
     default = get_default_data(default_start_cap)
@@ -170,17 +179,16 @@ def normalize_data(raw_data, default_start_cap=20.0):
             for field, val in get_default_strategy_state(default_start_cap).items():
                 if field not in st_obj:
                     st_obj[field] = val
-            # توافق كامل مع الصفقات المفتوحة
             for sym, tr in st_obj.get('active_trades', {}).items():
                 if isinstance(tr, dict) and 'entry' in tr:
                     entry = float(tr['entry'])
                     side = tr.get('side', 'BUY')
                     if 'tp2' not in tr or tr['tp2'] is None:
-                        tr['tp2'] = tr.get('tp') or (entry * 1.022 if side == 'BUY' else entry * 0.978)
+                        tr['tp2'] = tr.get('tp') or (entry * 1.024 if side == 'BUY' else entry * 0.976)
                     if 'tp1' not in tr or tr['tp1'] is None:
-                        tr['tp1'] = entry * 1.011 if side == 'BUY' else entry * 0.989
+                        tr['tp1'] = entry * 1.013 if side == 'BUY' else entry * 0.987
                     if 'sl' not in tr or tr['sl'] is None:
-                        tr['sl'] = entry * 0.989 if side == 'BUY' else entry * 1.011
+                        tr['sl'] = entry * 0.990 if side == 'BUY' else entry * 1.010
                     if 'tp1_hit' not in tr:
                         tr['tp1_hit'] = False
                     if 'tp1_pnl_usd' not in tr:
@@ -293,7 +301,7 @@ if 'data_loaded' not in st.session_state:
     st.session_state.data_loaded = True
 
 # ==========================================
-# 3. الاتصال بمنصة OKX Futures (Swap) وحساب المؤشرات + ATR + VWAP
+# 3. الاتصال بمنصة OKX Futures (Swap) وحساب المؤشرات + ATR + ADX + VWAP
 # ==========================================
 @st.cache_resource
 def get_exchange():
@@ -384,6 +392,18 @@ def _compute_indicators(df):
         (df['low'] - prev_close).abs()
     ], axis=1).max(axis=1)
     df['ATR'] = tr.ewm(alpha=1/14, adjust=False).mean().fillna(df['close'] * 0.007)
+
+    # حساب مؤشر ADX (14) لقياس قوة الاتجاه ومنع الدخول في التذبذب العرضي
+    up_move = df['high'].diff()
+    down_move = -df['low'].diff()
+    plus_dm = np.where((up_move > down_move) & (up_move > 0), up_move, 0.0)
+    minus_dm = np.where((down_move > up_move) & (down_move > 0), down_move, 0.0)
+
+    tr_smooth = tr.ewm(alpha=1/14, adjust=False).mean().replace(0, np.nan)
+    plus_di = 100 * (pd.Series(plus_dm, index=df.index).ewm(alpha=1/14, adjust=False).mean() / tr_smooth)
+    minus_di = 100 * (pd.Series(minus_dm, index=df.index).ewm(alpha=1/14, adjust=False).mean() / tr_smooth)
+    dx = (100 * (plus_di - minus_di).abs() / (plus_di + minus_di).replace(0, np.nan)).fillna(0.0)
+    df['ADX'] = dx.ewm(alpha=1/14, adjust=False).mean().fillna(15.0)
     return df
 
 @st.cache_data(ttl=120)
@@ -545,13 +565,18 @@ def evaluate_pullback_signal(df_15m, df_1h, btc_regime):
 
     h1_close = float(df_1h['close'].iloc[-2])
     h1_ema20 = float(df_1h['EMA20'].iloc[-2])
+    h1_prev_ema20 = float(df_1h['EMA20'].iloc[-5])
     h1_ema50 = float(df_1h['EMA50'].iloc[-2])
+    h1_adx = float(df_1h['ADX'].iloc[-2]) if 'ADX' in df_1h.columns else 25.0
 
-    h1_bull = (h1_close > h1_ema50) and (h1_ema20 > h1_ema50)
-    h1_bear = (h1_close < h1_ema50) and (h1_ema20 < h1_ema50)
+    if h1_adx < 20.0:
+        return 'NONE', 0.0, f"😴 Weak 1H Trend (ADX {h1_adx:.1f} < 20)"
+
+    h1_bull = (h1_close > h1_ema50) and (h1_ema20 > h1_ema50) and (h1_ema20 > h1_prev_ema20)
+    h1_bear = (h1_close < h1_ema50) and (h1_ema20 < h1_ema50) and (h1_ema20 < h1_prev_ema20)
 
     if not h1_bull and not h1_bear:
-        return 'NONE', 0.0, "🔄 1H Sideways — Waiting Trend Pullback"
+        return 'NONE', 0.0, "🔄 1H Flat/Weak — Waiting Trend Pullback"
 
     c = float(df_15m['close'].iloc[-2])
     o = float(df_15m['open'].iloc[-2])
@@ -562,6 +587,7 @@ def evaluate_pullback_signal(df_15m, df_1h, btc_regime):
 
     ema20 = float(df_15m['EMA20'].iloc[-2])
     prev_ema20 = float(df_15m['EMA20'].iloc[-3])
+    ema50_15m = float(df_15m['EMA50'].iloc[-2])
     rsi = float(df_15m['RSI'].iloc[-2])
     vol = float(df_15m['volume'].iloc[-2])
     vol_avg = float(df_15m['VOL_SMA20'].iloc[-2])
@@ -573,20 +599,26 @@ def evaluate_pullback_signal(df_15m, df_1h, btc_regime):
     if h1_bull:
         if btc_regime == 'BEARISH':
             return 'NONE', 0.0, "🛡️ LONG Blocked: BTC Bearish"
+        if c < ema50_15m:
+            return 'NONE', 0.0, "⚠️ 15m Structure Broken (< EMA50)"
         touched_ema = (l <= ema20 * 1.002) or (prev_l <= prev_ema20 * 1.002)
-        if touched_ema and c > (ema20 * 1.0005) and c > o and body_ratio >= 0.35 and vol_ratio >= 1.0 and 43 <= rsi <= 64:
-            score = (65.0 - abs(rsi - 52.0)) + body_ratio
-            return 'BUY', score, f"📈 EMA20 Pullback BUY (RSI {rsi:.1f} | Vol {vol_ratio:.1f}x)"
-        return 'NONE', 0.0, f"👀 1H Bull — Watching Confirmed Pullback ~ ${ema20:.4f}"
+        confirmed_bounce = (c > ema20 * 1.0015) and (c > prev_h) and (c > o)
+        if touched_ema and confirmed_bounce and body_ratio >= 0.45 and vol_ratio >= 1.1 and 45 <= rsi <= 64:
+            score = (65.0 - abs(rsi - 52.0)) + body_ratio + (h1_adx * 0.1)
+            return 'BUY', score, f"📈 Confirmed Pullback BUY (ADX {h1_adx:.0f} | Vol {vol_ratio:.1f}x)"
+        return 'NONE', 0.0, f"👀 1H Bull (ADX {h1_adx:.0f}) — Watching Pullback ~ ${ema20:.4f}"
 
     if h1_bear:
         if btc_regime == 'BULLISH':
-            return 'NONE', 0.0, "🛡️ Blocked by BTC Bullish"
+            return 'NONE', 0.0, "🛡️ SHORT Blocked: BTC Bullish"
+        if c > ema50_15m:
+            return 'NONE', 0.0, "⚠️ 15m Structure Broken (> EMA50)"
         touched_ema = (h >= ema20 * 0.998) or (prev_h >= prev_ema20 * 0.998)
-        if touched_ema and c < (ema20 * 0.9995) and c < o and body_ratio >= 0.35 and vol_ratio >= 1.0 and 36 <= rsi <= 57:
-            score = (65.0 - abs(rsi - 48.0)) + body_ratio
-            return 'SELL', score, f"📉 EMA20 Pullback SELL (RSI {rsi:.1f} | Vol {vol_ratio:.1f}x)"
-        return 'NONE', 0.0, f"👀 1H Bear — Watching Pullback ~ ${ema20:.4f}"
+        confirmed_reject = (c < ema20 * 0.9985) and (c < prev_l) and (c < o)
+        if touched_ema and confirmed_reject and body_ratio >= 0.45 and vol_ratio >= 1.1 and 36 <= rsi <= 55:
+            score = (65.0 - abs(rsi - 48.0)) + body_ratio + (h1_adx * 0.1)
+            return 'SELL', score, f"📉 Confirmed Pullback SELL (ADX {h1_adx:.0f} | Vol {vol_ratio:.1f}x)"
+        return 'NONE', 0.0, f"👀 1H Bear (ADX {h1_adx:.0f}) — Watching Pullback ~ ${ema20:.4f}"
 
     return 'NONE', 0.0, "⏳ Waiting Pullback"
 
@@ -627,7 +659,6 @@ def evaluate_scalp_signal(df_5m, df_15m, btc_regime):
     support_zone = max(ema21, vwap) if abs(ema21 - vwap) / max(c, 1e-9) < 0.008 else ema21
     resist_zone = min(ema21, vwap) if abs(ema21 - vwap) / max(c, 1e-9) < 0.008 else ema21
 
-    # 1. سكالبينج شراء: 15m صاعد + لمس الدعم في آخر شمعتين + شمعة ارتداد خضراء
     if m15_close > m15_ema50:
         if btc_regime == 'BEARISH':
             return 'NONE', 0.0, "🛡️ Scalp LONG Blocked: BTC Bearish"
@@ -638,7 +669,6 @@ def evaluate_scalp_signal(df_5m, df_15m, btc_regime):
             return 'BUY', score, f"🚀 5m Scalp BUY (RSI7 {rsi7:.1f} | EMA21/VWAP Bounce)"
         return 'NONE', 0.0, f"👀 15m Bull — Watching 5m Dip ~ ${support_zone:.4f} (RSI7 {rsi7:.0f})"
 
-    # 2. سكالبينج بيع: 15m هابط + لمس المقاومة في آخر شمعتين + شمعة رفض حمراء
     if m15_close < m15_ema50:
         if btc_regime == 'BULLISH':
             return 'NONE', 0.0, "🛡️ Scalp SHORT Blocked: BTC Bullish"
@@ -696,9 +726,6 @@ def filter_closed_trades_by_date(closed_trades, start_date=None):
     return filtered
 
 def build_strategy_readiness_df(bot_data, start_date=None, target_sample=20):
-    """
-    يبني جدول تقييم الجاهزية للتفعيل الفعلي لكل استراتيجية بداية من start_date.
-    """
     strat_labels = {
         'breakout': "⚡ Volatility Breakout",
         'pullback': "📈 Trend Pullback",
@@ -840,14 +867,10 @@ def build_daily_performance_df(bot_data, start_date=None):
     return pd.DataFrame(rows)
 
 def evaluate_trade_excursions(trade, df_watch, live_price):
-    """
-    يفحص السعر اللحظي بالإضافة إلى ذيول الشموع (High/Low)
-    التي تكوّنت بعد لحظة فتح الصفقة (c_open_ms >= open_timestamp_ms).
-    """
     side = trade.get('side', 'BUY')
     entry = float(trade['entry'])
-    tp1 = float(trade.get('tp1', entry * (1.011 if side == 'BUY' else 0.989)))
-    tp2 = float(trade.get('tp2', trade.get('tp', entry * (1.022 if side == 'BUY' else 0.978))))
+    tp1 = float(trade.get('tp1', entry * (1.013 if side == 'BUY' else 0.987)))
+    tp2 = float(trade.get('tp2', trade.get('tp', entry * (1.024 if side == 'BUY' else 0.976))))
     sl = float(trade['sl'])
 
     open_ts_ms = float(trade.get('open_timestamp', 0.0) or 0.0) * 1000.0
@@ -907,11 +930,6 @@ def evaluate_trade_excursions(trade, df_watch, live_price):
     return tp1_reached, tp2_reached, sl_hit
 
 def evaluate_smart_time_exit(trade, strat_type, live_price, df_watch, elapsed_sec):
-    """
-    تقرر هل يتم إغلاق الصفقة زمنياً أم تمديدها بناءً على عدد الشموع، الربح الصافي، وحالة الارتداد.
-    تعتمد على الشموع المغلقة فقط (iloc[-2], iloc[-3]) لتجنب إعادة الرسم.
-    Returns: (should_exit: bool, is_extended: bool, reason_label: str)
-    """
     if live_price is None:
         return False, False, ""
 
@@ -920,7 +938,6 @@ def evaluate_smart_time_exit(trade, strat_type, live_price, df_watch, elapsed_se
     base_sec = rules['base_candles'] * tf_sec
     hard_max_sec = (rules['base_candles'] + rules['grace_candles']) * tf_sec
 
-    # 1. لم نصل بعد للمدة الأساسية
     if elapsed_sec < base_sec:
         return False, False, ""
 
@@ -928,11 +945,9 @@ def evaluate_smart_time_exit(trade, strat_type, live_price, df_watch, elapsed_se
     hard_mins = int(hard_max_sec // 60)
     elapsed_mins = int(elapsed_sec // 60)
 
-    # 2. تجاوزنا الحد الأقصى النهائي بعد المهلة -> إغلاق إجباري
     if elapsed_sec >= hard_max_sec:
         return True, False, f"{hard_mins}m Hard Max"
 
-    # 3. إذا كانت الصفقة ضربت TP1 ومؤمّنة على Breakeven -> نمددها حتى الحد الأقصى النهائي
     if trade.get('tp1_hit', False):
         return False, True, f"TP1 Secured (+{hard_mins - elapsed_mins}m left)"
 
@@ -943,11 +958,9 @@ def evaluate_smart_time_exit(trade, strat_type, live_price, df_watch, elapsed_se
     raw_move_pct = ((lp - entry) / entry) if side == 'BUY' else ((entry - lp) / entry)
     net_move_pct = raw_move_pct - OKX_ROUND_TRIP_FEE
 
-    # 4. شرط التمديد الأول: الصفقة محققة ربح صافي بعد العمولة
     if net_move_pct > 0:
         return False, True, f"In Profit ({net_move_pct*100:+.2f}%)"
 
-    # 5. شرط التمديد الثاني: السعر قريب من الدخول (<= 0.12%) وآخر شمعتين مغلقتين في اتجاه الارتداد
     is_rebounding = False
     if df_watch is not None and len(df_watch) >= 4:
         c_prev = df_watch.iloc[-3]
@@ -960,7 +973,6 @@ def evaluate_smart_time_exit(trade, strat_type, live_price, df_watch, elapsed_se
     if abs(raw_move_pct) <= 0.0012 and is_rebounding:
         return False, True, f"Rebounding ({elapsed_mins}m/{hard_mins}m)"
 
-    # 6. لم تحقق أي شرط تمديد -> إغلاق عند انتهاء المدة الأساسية
     return True, False, f"{base_mins}m Base Max"
 
 def update_strategy_trades(state, strat_type, live_prices, dfs_cache, default_margin, default_lev):
@@ -1001,8 +1013,8 @@ def update_strategy_trades(state, strat_type, live_prices, dfs_cache, default_ma
         if live_price is None and df_watch is None:
             continue
 
-        tp1 = float(trade.get('tp1', entry * (1.011 if side == 'BUY' else 0.989)))
-        tp2 = float(trade.get('tp2', trade.get('tp', entry * (1.022 if side == 'BUY' else 0.978))))
+        tp1 = float(trade.get('tp1', entry * (1.013 if side == 'BUY' else 0.987)))
+        tp2 = float(trade.get('tp2', trade.get('tp', entry * (1.024 if side == 'BUY' else 0.976))))
 
         tp1_reached, tp2_reached, sl_hit = evaluate_trade_excursions(trade, df_watch, live_price)
 
@@ -1031,13 +1043,23 @@ def update_strategy_trades(state, strat_type, live_prices, dfs_cache, default_ma
             trade, strat_type, live_price, df_watch, elapsed_sec
         )
 
-        # 2. الإغلاق النهائي (TP2 أو SL/BE أو Smart Time Exit)
-        if tp2_reached or sl_hit or time_expired:
+        # خروج مبكر إذا كسرت شمعة 15m المغلقة EMA50 في استراتيجية Pullback
+        structure_broken = False
+        if strat_type == 'pullback' and not trade.get('tp1_hit', False) and df_watch is not None and len(df_watch) >= 3:
+            last_closed_c = float(df_watch['close'].iloc[-2])
+            last_closed_ema50 = float(df_watch['EMA50'].iloc[-2])
+            if side == 'BUY' and last_closed_c < (last_closed_ema50 * 0.9985):
+                structure_broken = True
+            elif side == 'SELL' and last_closed_c > (last_closed_ema50 * 1.0015):
+                structure_broken = True
+
+        # 2. الإغلاق النهائي (TP2 أو SL/BE أو Smart Time Exit أو Structure Break)
+        if tp2_reached or sl_hit or time_expired or structure_broken:
             close_time_str = now_cairo().strftime('%Y-%m-%d %I:%M:%S %p')
             duration_str = format_duration(elapsed_sec)
             tp1_done = trade.get('tp1_hit', False)
             tp1_usd = float(trade.get('tp1_pnl_usd', 0.0))
-            tp1_pct = float(trade.get('tp1_pct', 0.65 if is_scalp else 1.10))
+            tp1_pct = float(trade.get('tp1_pct', 0.70 if is_scalp else 1.30))
 
             if tp2_reached and not sl_hit:
                 close_p = tp2
@@ -1069,18 +1091,18 @@ def update_strategy_trades(state, strat_type, live_prices, dfs_cache, default_ma
                         close_reason = f"🛑 Stop Loss Hit ({signed_move*100:.2f}%)"
                         cooldown_mins = 45 if is_scalp else 240
             else:
-                # خروج زمني ذكي (Smart Time Exit)
-                close_p = float(live_price)
+                close_p = float(live_price) if live_price is not None else float(df_watch['close'].iloc[-2])
                 signed_move = ((close_p - entry) / entry) if side == 'BUY' else ((entry - close_p) / entry)
+                exit_tag = "⚠️ Structure Break (<EMA50)" if structure_broken else f"⏰ Time Exit ({time_exit_label})"
                 if tp1_done:
                     rem_pos = pos_size * rem_split
                     rem_net = (rem_pos * signed_move) - (rem_pos * OKX_ROUND_TRIP_FEE)
                     total_net = tp1_usd + rem_net
-                    close_reason = f"🎯 TP1 Secured + ⏰ Time Exit ({time_exit_label})"
+                    close_reason = f"🎯 TP1 Secured + {exit_tag}"
                 else:
                     total_net = (pos_size * signed_move) - (pos_size * OKX_ROUND_TRIP_FEE)
-                    close_reason = f"⏰ Time Exit ({time_exit_label} | {signed_move*100:+.2f}%)"
-                cooldown_mins = 15 if is_scalp else 45
+                    close_reason = f"{exit_tag} ({signed_move*100:+.2f}%)"
+                cooldown_mins = 15 if is_scalp else 60
 
             roi_pct = (total_net / margin) * 100.0
             state['realized_pnl'] += total_net
@@ -1105,13 +1127,13 @@ def update_strategy_trades(state, strat_type, live_prices, dfs_cache, default_ma
 
 def calc_atr_levels(entry_price, atr_val, side, is_scalp=False):
     if is_scalp:
-        sl_dist = min(max(atr_val * 1.2, entry_price * 0.0045), entry_price * 0.0080)
-        tp1_dist = min(max(atr_val * 1.2, entry_price * 0.0065), entry_price * 0.0095)
-        tp2_dist = min(max(atr_val * 2.0, entry_price * 0.0095), entry_price * 0.0150)
+        sl_dist = min(max(atr_val * 1.3, entry_price * 0.0050), entry_price * 0.0085)
+        tp1_dist = min(max(atr_val * 1.5, entry_price * 0.0070), entry_price * 0.0110)
+        tp2_dist = min(max(atr_val * 2.4, entry_price * 0.0110), entry_price * 0.0180)
     else:
-        sl_dist = min(max(atr_val * 1.5, entry_price * 0.008), entry_price * 0.018)
-        tp1_dist = min(max(atr_val * 1.4, entry_price * 0.0110), entry_price * 0.018)
-        tp2_dist = min(max(atr_val * 2.8, entry_price * 0.020), entry_price * 0.035)
+        sl_dist = min(max(atr_val * 1.8, entry_price * 0.0100), entry_price * 0.0200)
+        tp1_dist = min(max(atr_val * 2.0, entry_price * 0.0130), entry_price * 0.0220)
+        tp2_dist = min(max(atr_val * 3.6, entry_price * 0.0240), entry_price * 0.0420)
 
     if side == 'BUY':
         return entry_price + tp1_dist, entry_price + tp2_dist, entry_price - sl_dist
@@ -1238,8 +1260,8 @@ def render_arena_tab(state, strat_key, live_prices, radar_rows, default_margin, 
         pos_size = margin * lev
         entry = float(trade['entry'])
 
-        tp1 = float(trade.get('tp1', entry * (1.011 if side == 'BUY' else 0.989)))
-        tp2 = float(trade.get('tp2', trade.get('tp', entry * (1.022 if side == 'BUY' else 0.978))))
+        tp1 = float(trade.get('tp1', entry * (1.013 if side == 'BUY' else 0.987)))
+        tp2 = float(trade.get('tp2', trade.get('tp', entry * (1.024 if side == 'BUY' else 0.976))))
         sl = float(trade['sl'])
         tp1_done = trade.get('tp1_hit', False)
         tp1_usd = float(trade.get('tp1_pnl_usd', 0.0))
@@ -1341,13 +1363,15 @@ if is_cloud_configured():
     else:
         sync_t = st.session_state.get('last_cloud_sync') or "Ready"
         st.sidebar.success(f"☁️ Cloud Memory: Synced ({sync_t})")
+else:
+    st.sidebar.info("💾 Local Mode: Set JSONBIN_BIN_ID & JSONBIN_API_KEY in .env to enable cloud sync.")
 
 if st.sidebar.button("☁️ Force Cloud Sync Now"):
     save_data()
     st.rerun()
 
-st.sidebar.caption("📏 Dynamic ATR (14): SL + TP1 + BE (+0.20%) + TP2")
-st.sidebar.caption("⏰ Smart Candle Time-Exit: 60m+20m (5m) | 6h+2h (15m)")
+st.sidebar.caption("📏 Dynamic ATR (14) + ADX (14): SL (1.8x) + TP1 (2.0x) + BE (+0.20%) + TP2 (3.6x)")
+st.sidebar.caption("⏰ Smart Candle Time-Exit: 60m+20m (5m) | 6h+2h (15m) + EMA50 Structure Guard")
 st.sidebar.caption("🕯️ Wick-Aware SL/TP + Live Ticker Entry + 0.15% Fee")
 
 trade_margin = st.sidebar.number_input("Margin / Trade ($):", min_value=1.0, value=5.0, step=0.5)
