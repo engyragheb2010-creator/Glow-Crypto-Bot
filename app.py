@@ -128,7 +128,7 @@ def normalize_data(raw_data, default_start_cap=20.0):
                     if 'tp2' not in tr or tr['tp2'] is None:
                         tr['tp2'] = tr.get('tp') or (entry * 1.022 if side == 'BUY' else entry * 0.978)
                     if 'tp1' not in tr or tr['tp1'] is None:
-                        tr['tp1'] = entry * 1.008 if side == 'BUY' else entry * 0.992
+                        tr['tp1'] = entry * 1.011 if side == 'BUY' else entry * 0.989
                     if 'sl' not in tr or tr['sl'] is None:
                         tr['sl'] = entry * 0.989 if side == 'BUY' else entry * 1.011
                     if 'tp1_hit' not in tr:
@@ -138,7 +138,7 @@ def normalize_data(raw_data, default_start_cap=20.0):
                     if 'tp1_pct' not in tr:
                         tr['tp1_pct'] = abs(tr['tp1'] - entry) / max(entry, 1e-9) * 100.0
                     if 'tp1_split' not in tr:
-                        tr['tp1_split'] = 0.60 if strat_key == 'scalp' else 0.50
+                        tr['tp1_split'] = 0.70 if strat_key == 'scalp' else 0.65
             res[strat_key] = st_obj
         else:
             res[strat_key] = get_default_strategy_state(default_start_cap)
@@ -783,7 +783,7 @@ def evaluate_trade_excursions(trade, df_watch, live_price):
     """
     side = trade.get('side', 'BUY')
     entry = float(trade['entry'])
-    tp1 = float(trade.get('tp1', entry * (1.008 if side == 'BUY' else 0.992)))
+    tp1 = float(trade.get('tp1', entry * (1.011 if side == 'BUY' else 0.989)))
     tp2 = float(trade.get('tp2', trade.get('tp', entry * (1.022 if side == 'BUY' else 0.978))))
     sl = float(trade['sl'])
 
@@ -854,7 +854,7 @@ def update_strategy_trades(state, strat_type, live_prices, dfs_cache, default_ma
         lev = float(trade.get('leverage', default_lev))
         pos_size = margin * lev
         entry = float(trade['entry'])
-        tp1_split = float(trade.get('tp1_split', 0.60 if is_scalp else 0.50))
+        tp1_split = float(trade.get('tp1_split', 0.70 if is_scalp else 0.65))
         rem_split = 1.0 - tp1_split
 
         if trade.get('trade_closed', False):
@@ -881,12 +881,12 @@ def update_strategy_trades(state, strat_type, live_prices, dfs_cache, default_ma
         if live_price is None and df_watch is None:
             continue
 
-        tp1 = float(trade.get('tp1', entry * (1.008 if side == 'BUY' else 0.992)))
+        tp1 = float(trade.get('tp1', entry * (1.011 if side == 'BUY' else 0.989)))
         tp2 = float(trade.get('tp2', trade.get('tp', entry * (1.022 if side == 'BUY' else 0.978))))
 
         tp1_reached, tp2_reached, sl_hit = evaluate_trade_excursions(trade, df_watch, live_price)
 
-        # 1. حجز TP1 ونقل الاستوب لنقطة التعادل (Breakeven)
+        # 1. حجز TP1 ونقل الاستوب لنقطة التعادل (Breakeven +0.20% لتغطية العمولة)
         if tp1_reached and not trade.get('tp1_hit', False) and not tp2_reached and not sl_hit:
             part_pos = pos_size * tp1_split
             tp1_move_pct = abs(tp1 - entry) / entry
@@ -895,7 +895,7 @@ def update_strategy_trades(state, strat_type, live_prices, dfs_cache, default_ma
             trade['tp1_pnl_usd'] = tp1_net
             trade['tp1_pct'] = tp1_move_pct * 100.0
             trade['be_locked'] = True
-            trade['sl'] = entry * 1.0012 if side == 'BUY' else entry * 0.9988
+            trade['sl'] = entry * 1.0020 if side == 'BUY' else entry * 0.9980
             trade['sl_updated_timestamp'] = time.time()
             logger.info(f"TP1 HIT ({strat_type}) | {sym} | {side} | Secured=${tp1_net:+.2f} | New BE SL=${trade['sl']:.4f}")
             changed = True
@@ -915,7 +915,7 @@ def update_strategy_trades(state, strat_type, live_prices, dfs_cache, default_ma
             duration_str = format_duration(elapsed_sec)
             tp1_done = trade.get('tp1_hit', False)
             tp1_usd = float(trade.get('tp1_pnl_usd', 0.0))
-            tp1_pct = float(trade.get('tp1_pct', 0.55 if is_scalp else 0.75))
+            tp1_pct = float(trade.get('tp1_pct', 0.65 if is_scalp else 1.10))
 
             if tp2_reached and not sl_hit:
                 close_p = tp2
@@ -984,11 +984,11 @@ def update_strategy_trades(state, strat_type, live_prices, dfs_cache, default_ma
 def calc_atr_levels(entry_price, atr_val, side, is_scalp=False):
     if is_scalp:
         sl_dist = min(max(atr_val * 1.2, entry_price * 0.0045), entry_price * 0.0080)
-        tp1_dist = min(max(atr_val * 1.1, entry_price * 0.0055), entry_price * 0.0085)
+        tp1_dist = min(max(atr_val * 1.2, entry_price * 0.0065), entry_price * 0.0095)
         tp2_dist = min(max(atr_val * 2.0, entry_price * 0.0095), entry_price * 0.0150)
     else:
         sl_dist = min(max(atr_val * 1.5, entry_price * 0.008), entry_price * 0.018)
-        tp1_dist = min(max(atr_val * 1.1, entry_price * 0.0075), entry_price * 0.015)
+        tp1_dist = min(max(atr_val * 1.4, entry_price * 0.0110), entry_price * 0.018)
         tp2_dist = min(max(atr_val * 2.8, entry_price * 0.020), entry_price * 0.035)
 
     if side == 'BUY':
@@ -1073,7 +1073,7 @@ def scan_strategy(state, strat_type, dfs_cache, live_prices, btc_regime, margin,
             exact_entry = fetch_exact_entry_price(best['sym'], best['fallback_price'])
             tp1, tp2, sl = calc_atr_levels(exact_entry, best['atr'], best['side'], is_scalp=is_scalp)
             now_str = now_cairo().strftime('%Y-%m-%d %I:%M:%S %p')
-            tp1_split = 0.60 if is_scalp else 0.50
+            tp1_split = 0.70 if is_scalp else 0.65
 
             state['active_trades'][best['sym']] = {
                 'entry': exact_entry,
@@ -1116,12 +1116,12 @@ def render_arena_tab(state, strat_key, live_prices, radar_rows, default_margin, 
         pos_size = margin * lev
         entry = float(trade['entry'])
 
-        tp1 = float(trade.get('tp1', entry * (1.008 if side == 'BUY' else 0.992)))
+        tp1 = float(trade.get('tp1', entry * (1.011 if side == 'BUY' else 0.989)))
         tp2 = float(trade.get('tp2', trade.get('tp', entry * (1.022 if side == 'BUY' else 0.978))))
         sl = float(trade['sl'])
         tp1_done = trade.get('tp1_hit', False)
         tp1_usd = float(trade.get('tp1_pnl_usd', 0.0))
-        tp1_split = float(trade.get('tp1_split', 0.60 if is_scalp else 0.50))
+        tp1_split = float(trade.get('tp1_split', 0.70 if is_scalp else 0.65))
         rem_split = 1.0 - tp1_split
         split_pct_label = int(tp1_split * 100)
 
@@ -1215,7 +1215,7 @@ if st.sidebar.button("☁️ Force Cloud Sync Now"):
     save_data()
     st.rerun()
 
-st.sidebar.caption("📏 Dynamic ATR (14): SL + TP1 + BE + TP2")
+st.sidebar.caption("📏 Dynamic ATR (14): SL + TP1 + BE (+0.20%) + TP2")
 st.sidebar.caption("🚀 Micro-Scalp 5m: VWAP/EMA21 + 60m Time Exit")
 st.sidebar.caption("🕯️ Wick-Aware SL/TP + Live Ticker Entry + 0.15% Fee")
 
