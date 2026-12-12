@@ -197,6 +197,10 @@ def normalize_data(raw_data, default_start_cap=20.0):
                         tr['tp1_pct'] = abs(tr['tp1'] - entry) / max(entry, 1e-9) * 100.0
                     if 'tp1_split' not in tr:
                         tr['tp1_split'] = 0.70 if strat_key == 'scalp' else 0.65
+                    if 'trailing_active' not in tr:
+                        tr['trailing_active'] = bool(tr.get('tp1_hit', False))
+                    if 'best_price' not in tr or tr['best_price'] is None:
+                        tr['best_price'] = float(tr['tp1']) if tr.get('tp1_hit', False) else entry
             res[strat_key] = st_obj
         else:
             res[strat_key] = get_default_strategy_state(default_start_cap)
@@ -449,6 +453,8 @@ def evaluate_breakout_signal(df_15m, df_1h, btc_regime):
     o = float(df_15m['open'].iloc[-2])
     h = float(df_15m['high'].iloc[-2])
     l = float(df_15m['low'].iloc[-2])
+    ema20 = float(df_15m['EMA20'].iloc[-2])
+    atr = float(df_15m['ATR'].iloc[-2])
     vol = float(df_15m['volume'].iloc[-2])
     vol_avg = float(df_15m['VOL_SMA20'].iloc[-2])
 
@@ -466,35 +472,41 @@ def evaluate_breakout_signal(df_15m, df_1h, btc_regime):
     h1_close = float(df_1h['close'].iloc[-2])
     h1_ema20 = float(df_1h['EMA20'].iloc[-2])
     h1_ema50 = float(df_1h['EMA50'].iloc[-2])
+    h1_adx = float(df_1h['ADX'].iloc[-2]) if 'ADX' in df_1h.columns else 20.0
 
     if not is_squeezed:
         return 'NONE', 0.0, f"😴 No Squeeze (BB {recent_min_width*100:.1f}% > 4.2%)"
 
-    if vol_ratio < 1.25:
-        return 'NONE', 0.0, f"👀 Squeezed ({recent_min_width*100:.1f}%) — Low Vol ({vol_ratio:.1f}x < 1.25x)"
+    if vol_ratio < 1.40:
+        return 'NONE', 0.0, f"👀 Squeezed ({recent_min_width*100:.1f}%) — Low Vol ({vol_ratio:.1f}x < 1.40x)"
+
+    # منع الدخول المتأخر إذا ابتعد السعر عن EMA20 بأكثر من 2.2 ATR
+    dist_from_ema = abs(c - ema20)
+    if atr > 0 and dist_from_ema > (atr * 2.2):
+        return 'NONE', 0.0, f"⚠️ Overextended Break ({dist_from_ema/atr:.1f}x ATR > 2.2x)"
 
     if c > box_up and c > o:
-        if body_ratio < 0.48:
-            return 'NONE', 0.0, f"🕯️ Weak LONG Break Body ({body_ratio*100:.0f}% < 48%)"
-        if not (50 <= rsi <= 78):
+        if body_ratio < 0.52:
+            return 'NONE', 0.0, f"🕯️ Weak LONG Break Body ({body_ratio*100:.0f}% < 52%)"
+        if not (52 <= rsi <= 72):
             return 'NONE', 0.0, f"📊 LONG RSI Out of Range ({rsi:.1f})"
-        if not (h1_close > h1_ema50 and h1_close > h1_ema20):
-            return 'NONE', 0.0, "🛡️ LONG Blocked: Weak 1H Trend"
+        if not (h1_close > h1_ema50 and h1_close > h1_ema20 and h1_adx >= 18.0):
+            return 'NONE', 0.0, f"🛡️ LONG Blocked: Weak 1H Trend (ADX {h1_adx:.0f})"
         if btc_regime == 'BEARISH':
             return 'NONE', 0.0, "🛡️ LONG Blocked: BTC Bearish"
-        score = vol_ratio + body_ratio
+        score = vol_ratio + body_ratio + (h1_adx * 0.05)
         return 'BUY', score, f"⚡ Breakout BUY (Vol {vol_ratio:.1f}x | Body {body_ratio*100:.0f}%)"
 
     if c < box_low and c < o:
-        if body_ratio < 0.48:
-            return 'NONE', 0.0, f"🕯️ Weak Break Body ({body_ratio*100:.0f}% < 48%)"
-        if not (22 <= rsi <= 54):
+        if body_ratio < 0.52:
+            return 'NONE', 0.0, f"🕯️ Weak Break Body ({body_ratio*100:.0f}% < 52%)"
+        if not (28 <= rsi <= 48):
             return 'NONE', 0.0, f"📊 RSI Out of Range ({rsi:.1f})"
-        if not (h1_close < h1_ema50 and h1_close < h1_ema20):
-            return 'NONE', 0.0, "🛡️ Blocked by 1H Trend"
+        if not (h1_close < h1_ema50 and h1_close < h1_ema20 and h1_adx >= 18.0):
+            return 'NONE', 0.0, f"🛡️ Blocked by 1H Trend (ADX {h1_adx:.0f})"
         if btc_regime == 'BULLISH':
             return 'NONE', 0.0, "🛡️ Blocked by BTC Bullish"
-        score = vol_ratio + body_ratio
+        score = vol_ratio + body_ratio + (h1_adx * 0.05)
         return 'SELL', score, f"⚡ Breakout SELL (Vol {vol_ratio:.1f}x | Body {body_ratio*100:.0f}%)"
 
     return 'NONE', 0.0, f"👀 Vol Ready ({vol_ratio:.1f}x) — Inside Box (${box_low:.4f}–${box_up:.4f})"
@@ -682,7 +694,7 @@ def evaluate_scalp_signal(df_5m, df_15m, btc_regime):
     return 'NONE', 0.0, "⏳ Waiting 5m Scalp Setup"
 
 # ==========================================
-# 5. دوال الإدارة والتحديث (ATR + TP1/TP2 + فحص الذيول + الخروج الزمني الذكي + تقييم الجاهزية)
+# 5. دوال الإدارة والتحديث (ATR + TP1/TP2 + Trailing Stop + فحص الذيول + الخروج الزمني)
 # ==========================================
 def format_duration(seconds):
     mins = max(0, int(seconds // 60))
@@ -745,7 +757,7 @@ def build_strategy_readiness_df(bot_data, start_date=None, target_sample=20):
                 "📊 Closed": 0,
                 "⚖️ Profit Factor": "—",
                 "💵 Avg Win / Loss": "—",
-                "🚀 TP2 Hit %": "—",
+                "🚀 TP2 / Trail %": "—",
                 "📉 Max Loss Streak": "—",
                 "🚦 Live Readiness": "⏳ في انتظار صفقات مغلقة",
             })
@@ -773,7 +785,7 @@ def build_strategy_readiness_df(bot_data, start_date=None, target_sample=20):
 
         tp2_hits = sum(
             1 for t in closed
-            if "TP2 Hit" in str(t.get('mode', '')) or "Full Target Hit" in str(t.get('mode', ''))
+            if any(tag in str(t.get('mode', '')) for tag in ("TP2 Hit", "Full Target Hit", "Trailing Stop"))
         )
         tp2_rate = (tp2_hits / total) * 100.0
 
@@ -802,7 +814,7 @@ def build_strategy_readiness_df(bot_data, start_date=None, target_sample=20):
             "📊 Closed": total,
             "⚖️ Profit Factor": pf_disp,
             "💵 Avg Win / Loss": avg_wl_disp,
-            "🚀 TP2 Hit %": f"{tp2_rate:.0f}%",
+            "🚀 TP2 / Trail %": f"{tp2_rate:.0f}%",
             "📉 Max Loss Streak": max_streak,
             "🚦 Live Readiness": readiness,
         })
@@ -949,7 +961,7 @@ def evaluate_smart_time_exit(trade, strat_type, live_price, df_watch, elapsed_se
         return True, False, f"{hard_mins}m Hard Max"
 
     if trade.get('tp1_hit', False):
-        return False, True, f"TP1 Secured (+{hard_mins - elapsed_mins}m left)"
+        return False, True, f"TP1/Trail Active (+{hard_mins - elapsed_mins}m left)"
 
     side = trade.get('side', 'BUY')
     entry = float(trade['entry'])
@@ -1018,7 +1030,7 @@ def update_strategy_trades(state, strat_type, live_prices, dfs_cache, default_ma
 
         tp1_reached, tp2_reached, sl_hit = evaluate_trade_excursions(trade, df_watch, live_price)
 
-        # 1. حجز TP1 ونقل الاستوب لنقطة التعادل (Breakeven +0.20% لتغطية العمولة)
+        # 1. حجز TP1 ونقل الاستوب لنقطة التعادل + تفعيل Trailing Stop ديناميكي
         if tp1_reached and not trade.get('tp1_hit', False) and not tp2_reached and not sl_hit:
             part_pos = pos_size * tp1_split
             tp1_move_pct = abs(tp1 - entry) / entry
@@ -1027,14 +1039,42 @@ def update_strategy_trades(state, strat_type, live_prices, dfs_cache, default_ma
             trade['tp1_pnl_usd'] = tp1_net
             trade['tp1_pct'] = tp1_move_pct * 100.0
             trade['be_locked'] = True
-            trade['sl'] = entry * 1.0020 if side == 'BUY' else entry * 0.9980
+            be_sl = entry * 1.0020 if side == 'BUY' else entry * 0.9980
+            trade['sl'] = be_sl
+            trade['trailing_active'] = True
+            trade['best_price'] = float(live_price) if live_price is not None else tp1
             trade['sl_updated_timestamp'] = time.time()
-            logger.info(f"TP1 HIT ({strat_type}) | {sym} | {side} | Secured=${tp1_net:+.2f} | New BE SL=${trade['sl']:.4f}")
+            logger.info(
+                f"TP1 HIT ({strat_type}) | {sym} | {side} | Secured=${tp1_net:+.2f} | Trailing Activated @ ${be_sl:.4f}"
+            )
             changed = True
 
-            if live_price is not None:
-                lp = float(live_price)
-                if (side == 'BUY' and lp <= trade['sl']) or (side == 'SELL' and lp >= trade['sl']):
+        # تحديث الوقف المتحرك (Trailing Stop = 1.2 ATR) للجزء المتبقي بعد TP1
+        if trade.get('tp1_hit', False) and not tp2_reached and not sl_hit and live_price is not None:
+            lp = float(live_price)
+            atr_val = float(trade.get('atr', entry * 0.008))
+            trail_dist = max(atr_val * (1.0 if is_scalp else 1.2), entry * 0.0045)
+            prev_best = float(trade.get('best_price', lp))
+
+            if side == 'BUY':
+                new_best = max(prev_best, lp)
+                trade['best_price'] = new_best
+                candidate_sl = new_best - trail_dist
+                if candidate_sl > float(trade['sl']):
+                    trade['sl'] = candidate_sl
+                    trade['sl_updated_timestamp'] = time.time()
+                    changed = True
+                if lp <= float(trade['sl']):
+                    sl_hit = True
+            else:
+                new_best = min(prev_best, lp)
+                trade['best_price'] = new_best
+                candidate_sl = new_best + trail_dist
+                if candidate_sl < float(trade['sl']):
+                    trade['sl'] = candidate_sl
+                    trade['sl_updated_timestamp'] = time.time()
+                    changed = True
+                if lp >= float(trade['sl']):
                     sl_hit = True
 
         # فحص الإغلاق الزمني الذكي لكل الاستراتيجيات
@@ -1053,7 +1093,7 @@ def update_strategy_trades(state, strat_type, live_prices, dfs_cache, default_ma
             elif side == 'SELL' and last_closed_c > (last_closed_ema50 * 1.0015):
                 structure_broken = True
 
-        # 2. الإغلاق النهائي (TP2 أو SL/BE أو Smart Time Exit أو Structure Break)
+        # 2. الإغلاق النهائي (TP2 أو SL/BE/Trailing أو Smart Time Exit أو Structure Break)
         if tp2_reached or sl_hit or time_expired or structure_broken:
             close_time_str = now_cairo().strftime('%Y-%m-%d %I:%M:%S %p')
             duration_str = format_duration(elapsed_sec)
@@ -1080,7 +1120,10 @@ def update_strategy_trades(state, strat_type, live_prices, dfs_cache, default_ma
                     rem_pos = pos_size * rem_split
                     rem_net = (rem_pos * signed_move) - (rem_pos * OKX_ROUND_TRIP_FEE)
                     total_net = tp1_usd + rem_net
-                    close_reason = f"🎯 TP1 Secured (+{tp1_pct:.2f}%) + 🛡️ TP2 Breakeven Exit"
+                    if signed_move > 0.0025:
+                        close_reason = f"🎯 TP1 (+{tp1_pct:.2f}%) + 📈 Trailing Stop (+{signed_move*100:.2f}%)"
+                    else:
+                        close_reason = f"🎯 TP1 Secured (+{tp1_pct:.2f}%) + 🛡️ BE Exit"
                     cooldown_mins = 15 if is_scalp else 60
                 else:
                     total_net = (pos_size * signed_move) - (pos_size * OKX_ROUND_TRIP_FEE)
@@ -1234,6 +1277,8 @@ def scan_strategy(state, strat_type, dfs_cache, live_prices, btc_regime, margin,
                 'tp1_pct': abs(tp1 - exact_entry) / exact_entry * 100.0,
                 'tp1_split': tp1_split,
                 'be_locked': False,
+                'trailing_active': False,
+                'best_price': exact_entry,
                 'trade_closed': False,
                 'margin': margin,
                 'leverage': leverage
@@ -1279,7 +1324,7 @@ def render_arena_tab(state, strat_key, live_prices, radar_rows, default_margin, 
 
         pnl_color = "#00ff00" if est_net_usd >= 0 else "#ff4b4b"
         side_badge = "🟢 LONG" if side == 'BUY' else "🔴 SHORT"
-        tp1_badge = " | 🎯 TP1 Secured + 🛡️ BE" if tp1_done else ""
+        tp1_badge = " | 🎯 TP1 + 📈 Trailing" if tp1_done else ""
 
         elapsed_sec = time.time() - trade.get('open_timestamp', time.time())
         duration_str = format_duration(elapsed_sec)
@@ -1294,6 +1339,8 @@ def render_arena_tab(state, strat_key, live_prices, radar_rows, default_margin, 
 
         tp1_pct_disp = abs(tp1 - entry) / entry * 100.0
         tp2_pct_disp = abs(tp2 - entry) / entry * 100.0
+        sl_label = "📈 Trailing Stop (ATR)" if tp1_done else "🛑 Stop Loss"
+        sl_color = "#00d2ff" if tp1_done else "#ff4b4b"
 
         header = f"{sym} | {side_badge} ({lev}x){tp1_badge} | Net: ${est_net_usd:+.2f} ({est_roi_pct:+.1f}%)"
 
@@ -1303,9 +1350,9 @@ def render_arena_tab(state, strat_key, live_prices, radar_rows, default_margin, 
             - **Entry:** ${entry:.4f} | **Live:** ${live_price:.4f}
             - **Net PnL (After 0.15% Fee+Slip):** <span style='color:{pnl_color}'><b>${est_net_usd:+.2f} ({est_roi_pct:+.1f}% ROI)</b></span>
             - **🕒 Opened (Cairo):** {trade.get('open_time', 'N/A')} | **⏳ Duration:** {duration_str}{time_limit_txt}
-            - **🎯 TP1 ({split_pct_label}% + BE | +{tp1_pct_disp:.2f}%):** ${tp1:.4f} {'✅ Hit' if tp1_done else ''}
+            - **🎯 TP1 ({split_pct_label}% + Trailing | +{tp1_pct_disp:.2f}%):** ${tp1:.4f} {'✅ Hit' if tp1_done else ''}
             - **🚀 TP2 (Full Target | +{tp2_pct_disp:.2f}%):** ${tp2:.4f}
-            - <span style='color:#ff4b4b'>**🛑 Stop Loss:** ${sl:.4f}</span>
+            - <span style='color:{sl_color}'>**{sl_label}:** ${sl:.4f}</span>
             """, unsafe_allow_html=True)
 
             if st.button(f"Close {sym} Manually", key=f"arch_{strat_key}_{sym}"):
@@ -1370,7 +1417,7 @@ if st.sidebar.button("☁️ Force Cloud Sync Now"):
     save_data()
     st.rerun()
 
-st.sidebar.caption("📏 Dynamic ATR (14) + ADX (14): SL (1.8x) + TP1 (2.0x) + BE (+0.20%) + TP2 (3.6x)")
+st.sidebar.caption("📏 ATR (14) + ADX (14): SL (1.8x) + TP1 (2.0x) + Trailing (1.2x) + TP2 (3.6x)")
 st.sidebar.caption("⏰ Smart Candle Time-Exit: 60m+20m (5m) | 6h+2h (15m) + EMA50 Structure Guard")
 st.sidebar.caption("🕯️ Wick-Aware SL/TP + Live Ticker Entry + 0.15% Fee")
 
