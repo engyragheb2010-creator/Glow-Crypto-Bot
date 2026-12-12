@@ -118,7 +118,14 @@ ALL_KNOWN_KEYS = ['breakout', 'smc', 'range', 'pullback', 'scalp']
 DATA_FILE = 'trades_data_arena.json'
 OKX_ROUND_TRIP_FEE = 0.0015  # 0.15% (عمولة دخول وخروج + انزلاق سعري تقديري)
 MAX_CONCURRENT_TRADES = 2    # حد أقصى صفقتين مفتوحين لكل استراتيجية
-SCALP_MAX_DURATION_SEC = 3600  # خروج زمني للسكالبينج بعد 60 دقيقة
+
+# إعدادات الخروج الزمني الذكي (بالشموع) لكل استراتيجية
+STRATEGY_TIME_RULES = {
+    'scalp':    {'tf_sec': 300, 'base_candles': 12, 'grace_candles': 4},  # 60m أساسي + 20m مهلة = 80m أقصى
+    'breakout': {'tf_sec': 900, 'base_candles': 24, 'grace_candles': 8},  # 6h أساسي + 2h مهلة = 8h أقصى
+    'pullback': {'tf_sec': 900, 'base_candles': 24, 'grace_candles': 8},  # 6h أساسي + 2h مهلة = 8h أقصى
+    'range':    {'tf_sec': 900, 'base_candles': 24, 'grace_candles': 8},  # 6h أساسي + 2h مهلة = 8h أقصى
+}
 
 DAY_ORDER = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 DAY_ARABIC = {
@@ -645,7 +652,7 @@ def evaluate_scalp_signal(df_5m, df_15m, btc_regime):
     return 'NONE', 0.0, "⏳ Waiting 5m Scalp Setup"
 
 # ==========================================
-# 5. دوال الإدارة والتحديث (ATR + TP1/TP2 + فحص الذيول + الخروج الزمني + تقييم الجاهزية)
+# 5. دوال الإدارة والتحديث (ATR + TP1/TP2 + فحص الذيول + الخروج الزمني الذكي + تقييم الجاهزية)
 # ==========================================
 def format_duration(seconds):
     mins = max(0, int(seconds // 60))
@@ -899,6 +906,63 @@ def evaluate_trade_excursions(trade, df_watch, live_price):
 
     return tp1_reached, tp2_reached, sl_hit
 
+def evaluate_smart_time_exit(trade, strat_type, live_price, df_watch, elapsed_sec):
+    """
+    تقرر هل يتم إغلاق الصفقة زمنياً أم تمديدها بناءً على عدد الشموع، الربح الصافي، وحالة الارتداد.
+    تعتمد على الشموع المغلقة فقط (iloc[-2], iloc[-3]) لتجنب إعادة الرسم.
+    Returns: (should_exit: bool, is_extended: bool, reason_label: str)
+    """
+    if live_price is None:
+        return False, False, ""
+
+    rules = STRATEGY_TIME_RULES.get(strat_type, {'tf_sec': 900, 'base_candles': 24, 'grace_candles': 8})
+    tf_sec = rules['tf_sec']
+    base_sec = rules['base_candles'] * tf_sec
+    hard_max_sec = (rules['base_candles'] + rules['grace_candles']) * tf_sec
+
+    # 1. لم نصل بعد للمدة الأساسية
+    if elapsed_sec < base_sec:
+        return False, False, ""
+
+    base_mins = int(base_sec // 60)
+    hard_mins = int(hard_max_sec // 60)
+    elapsed_mins = int(elapsed_sec // 60)
+
+    # 2. تجاوزنا الحد الأقصى النهائي بعد المهلة -> إغلاق إجباري
+    if elapsed_sec >= hard_max_sec:
+        return True, False, f"{hard_mins}m Hard Max"
+
+    # 3. إذا كانت الصفقة ضربت TP1 ومؤمّنة على Breakeven -> نمددها حتى الحد الأقصى النهائي
+    if trade.get('tp1_hit', False):
+        return False, True, f"TP1 Secured (+{hard_mins - elapsed_mins}m left)"
+
+    side = trade.get('side', 'BUY')
+    entry = float(trade['entry'])
+    lp = float(live_price)
+
+    raw_move_pct = ((lp - entry) / entry) if side == 'BUY' else ((entry - lp) / entry)
+    net_move_pct = raw_move_pct - OKX_ROUND_TRIP_FEE
+
+    # 4. شرط التمديد الأول: الصفقة محققة ربح صافي بعد العمولة
+    if net_move_pct > 0:
+        return False, True, f"In Profit ({net_move_pct*100:+.2f}%)"
+
+    # 5. شرط التمديد الثاني: السعر قريب من الدخول (<= 0.12%) وآخر شمعتين مغلقتين في اتجاه الارتداد
+    is_rebounding = False
+    if df_watch is not None and len(df_watch) >= 4:
+        c_prev = df_watch.iloc[-3]
+        c_last = df_watch.iloc[-2]
+        if side == 'BUY':
+            is_rebounding = (float(c_last['close']) > float(c_last['open'])) and (float(c_last['close']) > float(c_prev['close']))
+        else:
+            is_rebounding = (float(c_last['close']) < float(c_last['open'])) and (float(c_last['close']) < float(c_prev['close']))
+
+    if abs(raw_move_pct) <= 0.0012 and is_rebounding:
+        return False, True, f"Rebounding ({elapsed_mins}m/{hard_mins}m)"
+
+    # 6. لم تحقق أي شرط تمديد -> إغلاق عند انتهاء المدة الأساسية
+    return True, False, f"{base_mins}m Base Max"
+
 def update_strategy_trades(state, strat_type, live_prices, dfs_cache, default_margin, default_lev):
     changed = False
     is_scalp = (strat_type == 'scalp')
@@ -961,11 +1025,13 @@ def update_strategy_trades(state, strat_type, live_prices, dfs_cache, default_ma
                 if (side == 'BUY' and lp <= trade['sl']) or (side == 'SELL' and lp >= trade['sl']):
                     sl_hit = True
 
-        # فحص الإغلاق الزمني للسكالبينج بعد 60 دقيقة
+        # فحص الإغلاق الزمني الذكي لكل الاستراتيجيات
         elapsed_sec = time.time() - float(trade.get('open_timestamp', time.time()))
-        time_expired = is_scalp and (elapsed_sec >= SCALP_MAX_DURATION_SEC) and (live_price is not None)
+        time_expired, _, time_exit_label = evaluate_smart_time_exit(
+            trade, strat_type, live_price, df_watch, elapsed_sec
+        )
 
-        # 2. الإغلاق النهائي (TP2 أو SL/BE أو Time Exit)
+        # 2. الإغلاق النهائي (TP2 أو SL/BE أو Smart Time Exit)
         if tp2_reached or sl_hit or time_expired:
             close_time_str = now_cairo().strftime('%Y-%m-%d %I:%M:%S %p')
             duration_str = format_duration(elapsed_sec)
@@ -1003,18 +1069,18 @@ def update_strategy_trades(state, strat_type, live_prices, dfs_cache, default_ma
                         close_reason = f"🛑 Stop Loss Hit ({signed_move*100:.2f}%)"
                         cooldown_mins = 45 if is_scalp else 240
             else:
-                # خروج زمني للسكالبينج
+                # خروج زمني ذكي (Smart Time Exit)
                 close_p = float(live_price)
                 signed_move = ((close_p - entry) / entry) if side == 'BUY' else ((entry - close_p) / entry)
                 if tp1_done:
                     rem_pos = pos_size * rem_split
                     rem_net = (rem_pos * signed_move) - (rem_pos * OKX_ROUND_TRIP_FEE)
                     total_net = tp1_usd + rem_net
-                    close_reason = f"🎯 TP1 Secured + ⏰ Time Exit (60m)"
+                    close_reason = f"🎯 TP1 Secured + ⏰ Time Exit ({time_exit_label})"
                 else:
                     total_net = (pos_size * signed_move) - (pos_size * OKX_ROUND_TRIP_FEE)
-                    close_reason = f"⏰ Time Exit (60m | {signed_move*100:+.2f}%)"
-                cooldown_mins = 15
+                    close_reason = f"⏰ Time Exit ({time_exit_label} | {signed_move*100:+.2f}%)"
+                cooldown_mins = 15 if is_scalp else 45
 
             roi_pct = (total_net / margin) * 100.0
             state['realized_pnl'] += total_net
@@ -1192,8 +1258,17 @@ def render_arena_tab(state, strat_key, live_prices, radar_rows, default_margin, 
         pnl_color = "#00ff00" if est_net_usd >= 0 else "#ff4b4b"
         side_badge = "🟢 LONG" if side == 'BUY' else "🔴 SHORT"
         tp1_badge = " | 🎯 TP1 Secured + 🛡️ BE" if tp1_done else ""
-        duration_str = format_duration(time.time() - trade.get('open_timestamp', time.time()))
-        time_limit_txt = " / 60m Max" if is_scalp else ""
+
+        elapsed_sec = time.time() - trade.get('open_timestamp', time.time())
+        duration_str = format_duration(elapsed_sec)
+        rules = STRATEGY_TIME_RULES.get(strat_key, {'tf_sec': 900, 'base_candles': 24, 'grace_candles': 8})
+        base_sec = rules['base_candles'] * rules['tf_sec']
+        hard_sec = (rules['base_candles'] + rules['grace_candles']) * rules['tf_sec']
+
+        if elapsed_sec >= base_sec:
+            time_limit_txt = f" / {format_duration(hard_sec)} Hard Max (✨ Grace Extended)"
+        else:
+            time_limit_txt = f" / {format_duration(base_sec)} Base (+{format_duration(rules['grace_candles'] * rules['tf_sec'])} Grace)"
 
         tp1_pct_disp = abs(tp1 - entry) / entry * 100.0
         tp2_pct_disp = abs(tp2 - entry) / entry * 100.0
@@ -1272,7 +1347,7 @@ if st.sidebar.button("☁️ Force Cloud Sync Now"):
     st.rerun()
 
 st.sidebar.caption("📏 Dynamic ATR (14): SL + TP1 + BE (+0.20%) + TP2")
-st.sidebar.caption("🚀 Micro-Scalp 5m: VWAP/EMA21 + 60m Time Exit")
+st.sidebar.caption("⏰ Smart Candle Time-Exit: 60m+20m (5m) | 6h+2h (15m)")
 st.sidebar.caption("🕯️ Wick-Aware SL/TP + Live Ticker Entry + 0.15% Fee")
 
 trade_margin = st.sidebar.number_input("Margin / Trade ($):", min_value=1.0, value=5.0, step=0.5)
