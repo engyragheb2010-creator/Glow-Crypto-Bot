@@ -85,8 +85,8 @@ def archive_and_reset_log():
 st.set_page_config(page_title="8-Strategy Crypto Arena (OKX Futures)", layout="wide")
 st.title("⚔️ Sniper Bot — 8-Strategy Smart Paper Arena (OKX Futures)")
 
-JSONBIN_BIN_ID = "6b02bc93ffd5d16053d55d5d"
-JSONBIN_API_KEY = "$2a$10$Y2gG93ZSPm0TetpeSZzUJOjJejPRL42P17olP0s3edOSXMlmWCkFi"
+JSONBIN_BIN_ID = "6b02bc93ffd5d16053d55d5d")
+JSONBIN_API_KEY = "$2a$10$Y2gG93ZSPm0TetpeSZzUJOjJejPRL42P17olP0s3edOSXMlmWCkFi")
 
 # ==========================================
 # 2. إعدادات العملات والعمولة والذاكرة (وضع تجريبي بدون ربط حساب)
@@ -1224,6 +1224,24 @@ def update_strategy_trades(state, strat_type, live_prices, dfs_cache, default_ma
                     sl_hit = True
 
         elapsed_sec = time.time() - float(trade.get('open_timestamp', time.time()))
+
+        # تأمين الصفقة على نقطة الدخول (Breakeven) لو عدّى 90 دقيقة والسعر في ربح يغطي العمولة
+        if (
+            strat_type in ('pullback', 'smart')
+            and not trade.get('tp1_hit', False)
+            and not trade.get('be_locked', False)
+            and elapsed_sec >= (90 * 60)
+            and live_price is not None
+        ):
+            lp = float(live_price)
+            raw_gain = ((lp - entry) / entry) if side == 'BUY' else ((entry - lp) / entry)
+            if raw_gain >= 0.0025:
+                trade['be_locked'] = True
+                trade['sl'] = entry * 1.0015 if side == 'BUY' else entry * 0.9985
+                trade['sl_updated_timestamp'] = time.time()
+                logger.info(f"TIME BE LOCKED ({strat_type}) | {sym} | {side} | New BE SL=${trade['sl']:.4f}")
+                changed = True
+
         time_expired, _, time_exit_label = evaluate_smart_time_exit(
             trade, strat_type, live_price, df_watch, elapsed_sec
         )
@@ -1313,6 +1331,11 @@ def calc_atr_levels(entry_price, atr_val, side, strat_type='pullback'):
         sl_dist = min(max(atr_val * 1.4, entry_price * 0.0075), entry_price * 0.015)
         tp1_dist = min(max(atr_val * 1.3, entry_price * 0.0100), entry_price * 0.016)
         tp2_dist = min(max(atr_val * 2.4, entry_price * 0.0180), entry_price * 0.030)
+    elif strat_type in ('pullback', 'smart'):
+        # توازن ديناميكي مع ATR: وقف أوسع قليلاً من الذبذبة + TP1 واقعي لتفعيل الـ Breakeven
+        sl_dist = min(max(atr_val * 1.65, entry_price * 0.0090), entry_price * 0.018)
+        tp1_dist = min(max(atr_val * 1.35, entry_price * 0.0075), entry_price * 0.016)
+        tp2_dist = min(max(atr_val * 2.60, entry_price * 0.0160), entry_price * 0.032)
     else:
         sl_dist = min(max(atr_val * 1.5, entry_price * 0.0085), entry_price * 0.018)
         tp1_dist = min(max(atr_val * 1.4, entry_price * 0.0110), entry_price * 0.018)
@@ -1475,7 +1498,7 @@ def render_arena_tab(state, strat_key, live_prices, radar_rows, default_margin, 
 
         pnl_color = "#00ff00" if est_net_usd >= 0 else "#ff4b4b"
         side_badge = "🟢 LONG" if side == 'BUY' else "🔴 SHORT"
-        tp1_badge = " | 🎯 TP1 Secured + 🛡️ BE" if tp1_done else ""
+        tp1_badge = " | 🎯 TP1 Secured + 🛡️ BE" if tp1_done else (" | 🛡️ Time BE Locked" if trade.get('be_locked', False) else "")
 
         elapsed_sec = time.time() - trade.get('open_timestamp', time.time())
         duration_str = format_duration(elapsed_sec)
