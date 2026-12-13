@@ -85,8 +85,18 @@ def archive_and_reset_log():
 st.set_page_config(page_title="8-Strategy Crypto Arena (OKX Futures)", layout="wide")
 st.title("⚔️ Sniper Bot — 8-Strategy Smart Paper Arena (OKX Futures)")
 
-JSONBIN_BIN_ID ="JSONBIN_BIN_ID", "6b02bc93ffd5d16053d55d5d"
-JSONBIN_API_KEY = "$2a$10$Y2gG93ZSPm0TetpeSZzUJOjJejPRL42P17olP0s3edOSXMlmWCkFi"
+def _get_config_value(key_name, default=""):
+    val = os.getenv(key_name)
+    if val:
+        return val
+    try:
+        return st.secrets.get(key_name, default)
+    except Exception:
+        return default
+
+# ضع JSONBIN_API_KEY في متغيرات البيئة (.env) أو في Streamlit Secrets
+JSONBIN_BIN_ID ="6b02bc93ffd5d16053d55d5d" 
+JSONBIN_API_KEY ="$2a$10$Y2gG93ZSPm0TetpeSZzUJOjJejPRL42P17olP0s3edOSXMlmWCkFi" 
 
 # ==========================================
 # 2. إعدادات العملات والعمولة والذاكرة (وضع تجريبي بدون ربط حساب)
@@ -722,7 +732,7 @@ def evaluate_scalp_signal(df_5m, df_15m, btc_regime):
 
     return 'NONE', 0.0, "⏳ Waiting 5m Scalp Setup"
 
-# --- الاستراتيجية 5: Smart Auto-Regime (مُعدّلة لعدم التوقف عند ضعف فوليوم الاختراق) ---
+# --- الاستراتيجية 5: Smart Auto-Regime ---
 def evaluate_smart_regime_signal(df_15m, df_1h, btc_regime):
     if df_15m is None or df_1h is None or len(df_15m) < 40 or len(df_1h) < 55:
         return 'NONE', 0.0, "⏳ Loading Data"
@@ -910,13 +920,23 @@ def _parse_trade_date(dt_str):
             continue
     return None
 
+def get_earliest_trade_date(bot_data):
+    earliest = None
+    for strat_key in ACTIVE_STRATEGIES:
+        state = bot_data.get(strat_key, {})
+        for t in state.get("closed_trades", []):
+            t_date = _parse_trade_date(t.get("close_time")) or _parse_trade_date(t.get("open_time"))
+            if t_date is not None and (earliest is None or t_date < earliest):
+                earliest = t_date
+    return earliest or now_cairo().date()
+
 def filter_closed_trades_by_date(closed_trades, start_date=None):
     if start_date is None:
         return closed_trades
     filtered = []
     for t in closed_trades:
         t_date = _parse_trade_date(t.get("close_time")) or _parse_trade_date(t.get("open_time"))
-        if t_date is not None and t_date >= start_date:
+        if t_date is None or t_date >= start_date:
             filtered.append(t)
     return filtered
 
@@ -1337,22 +1357,18 @@ def calc_atr_levels(entry_price, atr_val, side, strat_type='pullback'):
         tp1_dist = min(max(atr_val * 1.2, entry_price * 0.0065), entry_price * 0.0095)
         tp2_dist = min(max(atr_val * 2.0, entry_price * 0.0095), entry_price * 0.0150)
     elif strat_type == 'breakout':
-        # وقف أوسع يتحمل إعادة اختبار البوكس بعد الانضغاط (Squeeze)
         sl_dist = min(max(atr_val * 1.8, entry_price * 0.0115), entry_price * 0.020)
         tp1_dist = min(max(atr_val * 1.6, entry_price * 0.0130), entry_price * 0.022)
         tp2_dist = min(max(atr_val * 3.0, entry_price * 0.0240), entry_price * 0.040)
     elif strat_type == 'supertrend':
-        # أهداف أوسع لركوب الموجات الطويلة مع Supertrend
         sl_dist = min(max(atr_val * 1.7, entry_price * 0.0095), entry_price * 0.020)
         tp1_dist = min(max(atr_val * 1.8, entry_price * 0.0130), entry_price * 0.022)
         tp2_dist = min(max(atr_val * 3.5, entry_price * 0.0250), entry_price * 0.045)
     elif strat_type == 'extreme':
-        # أهداف سريعة لارتدادات التشبع الحاد
         sl_dist = min(max(atr_val * 1.4, entry_price * 0.0075), entry_price * 0.015)
         tp1_dist = min(max(atr_val * 1.3, entry_price * 0.0100), entry_price * 0.016)
         tp2_dist = min(max(atr_val * 2.4, entry_price * 0.0180), entry_price * 0.030)
     elif strat_type in ('pullback', 'smart'):
-        # توازن ديناميكي مع ATR: وقف أوسع قليلاً من الذبذبة + TP1 واقعي لتفعيل الـ Breakeven
         sl_dist = min(max(atr_val * 1.65, entry_price * 0.0090), entry_price * 0.018)
         tp1_dist = min(max(atr_val * 1.35, entry_price * 0.0075), entry_price * 0.016)
         tp2_dist = min(max(atr_val * 2.60, entry_price * 0.0160), entry_price * 0.032)
@@ -1620,10 +1636,11 @@ start_cap = st.sidebar.number_input("Starting Capital per Strategy ($):", min_va
 
 st.sidebar.markdown("---")
 st.sidebar.markdown("### 📅 فلتر تقييم المقارنة")
-use_date_filter = st.sidebar.checkbox("تفعيل فلتر تاريخ البداية (فصل القديم)", value=True)
+default_eval_start = get_earliest_trade_date(st.session_state.bot_data)
+use_date_filter = st.sidebar.checkbox("تفعيل فلتر تاريخ البداية (فصل القديم)", value=False)
 eval_start_date = st.sidebar.date_input(
     "تاريخ بداية التقييم:",
-    value=now_cairo().date(),
+    value=default_eval_start,
     disabled=not use_date_filter
 )
 target_sample_size = st.sidebar.number_input("عدد الصفقات المطلوب للحكم:", min_value=5, max_value=100, value=20, step=5)
