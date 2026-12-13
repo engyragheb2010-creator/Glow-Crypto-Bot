@@ -85,7 +85,7 @@ def archive_and_reset_log():
 st.set_page_config(page_title="8-Strategy Crypto Arena (OKX Futures)", layout="wide")
 st.title("⚔️ Sniper Bot — 8-Strategy Smart Paper Arena (OKX Futures)")
 
-JSONBIN_BIN_ID = "6b02bc93ffd5d16053d55d5d"
+JSONBIN_BIN_ID ="JSONBIN_BIN_ID", "6b02bc93ffd5d16053d55d5d"
 JSONBIN_API_KEY = "$2a$10$Y2gG93ZSPm0TetpeSZzUJOjJejPRL42P17olP0s3edOSXMlmWCkFi"
 
 # ==========================================
@@ -487,6 +487,11 @@ def evaluate_breakout_signal(df_15m, df_1h, btc_regime):
     if df_15m is None or df_1h is None or len(df_15m) < 40 or len(df_1h) < 55:
         return 'NONE', 0.0, "⏳ Loading Data"
 
+    # تجنب الاختراقات الكاذبة في فترة انخفاض السيولة حول منتصف الليل (11 م - 2 ص القاهرة)
+    utc_hour = now_utc().hour
+    if 21 <= utc_hour <= 23:
+        return 'NONE', 0.0, f"🌙 Low-Liquidity Window ({utc_hour:02d}:00 UTC) — Breakout Paused"
+
     c = float(df_15m['close'].iloc[-2])
     o = float(df_15m['open'].iloc[-2])
     h = float(df_15m['high'].iloc[-2])
@@ -512,8 +517,8 @@ def evaluate_breakout_signal(df_15m, df_1h, btc_regime):
     if not is_squeezed:
         return 'NONE', 0.0, f"😴 No Squeeze (BB {recent_min_width*100:.1f}% > 4.2%)"
 
-    if vol_ratio < 1.25:
-        return 'NONE', 0.0, f"👀 Squeezed ({recent_min_width*100:.1f}%) — Low Vol ({vol_ratio:.1f}x < 1.25x)"
+    if vol_ratio < 1.50:
+        return 'NONE', 0.0, f"👀 Squeezed ({recent_min_width*100:.1f}%) — Low Vol ({vol_ratio:.1f}x < 1.50x)"
 
     if c > box_up and c > o:
         if body_ratio < 0.48:
@@ -604,6 +609,16 @@ def evaluate_range_signal(df_15m, df_1h, btc_regime):
 def evaluate_pullback_signal(df_15m, df_1h, btc_regime):
     if df_15m is None or df_1h is None or len(df_15m) < 40 or len(df_1h) < 55:
         return 'NONE', 0.0, "⏳ Loading Data"
+
+    # تجنب الدخول في فترة تذبذب منتصف الليل (11 م - 2 ص بتوقيت القاهرة)
+    utc_hour = now_utc().hour
+    if 21 <= utc_hour <= 23:
+        return 'NONE', 0.0, f"🌙 Low-Liquidity Window ({utc_hour:02d}:00 UTC) — Pullback Paused"
+
+    # التأكد من وجود زخم ترند حقيقي على فريم الساعة (ADX >= 20)
+    h1_adx = float(df_1h['ADX'].iloc[-2]) if 'ADX' in df_1h.columns else 20.0
+    if h1_adx < 20.0:
+        return 'NONE', 0.0, f"😴 Weak 1H Trend (ADX {h1_adx:.1f} < 20) — Waiting Strength"
 
     h1_close = float(df_1h['close'].iloc[-2])
     h1_ema20 = float(df_1h['EMA20'].iloc[-2])
@@ -1321,6 +1336,11 @@ def calc_atr_levels(entry_price, atr_val, side, strat_type='pullback'):
         sl_dist = min(max(atr_val * 1.2, entry_price * 0.0045), entry_price * 0.0080)
         tp1_dist = min(max(atr_val * 1.2, entry_price * 0.0065), entry_price * 0.0095)
         tp2_dist = min(max(atr_val * 2.0, entry_price * 0.0095), entry_price * 0.0150)
+    elif strat_type == 'breakout':
+        # وقف أوسع يتحمل إعادة اختبار البوكس بعد الانضغاط (Squeeze)
+        sl_dist = min(max(atr_val * 1.8, entry_price * 0.0115), entry_price * 0.020)
+        tp1_dist = min(max(atr_val * 1.6, entry_price * 0.0130), entry_price * 0.022)
+        tp2_dist = min(max(atr_val * 3.0, entry_price * 0.0240), entry_price * 0.040)
     elif strat_type == 'supertrend':
         # أهداف أوسع لركوب الموجات الطويلة مع Supertrend
         sl_dist = min(max(atr_val * 1.7, entry_price * 0.0095), entry_price * 0.020)
