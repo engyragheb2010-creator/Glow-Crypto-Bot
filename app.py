@@ -707,6 +707,7 @@ def evaluate_scalp_signal(df_5m, df_15m, btc_regime):
 
     return 'NONE', 0.0, "⏳ Waiting 5m Scalp Setup"
 
+# --- الاستراتيجية 5: Smart Auto-Regime (مُعدّلة لعدم التوقف عند ضعف فوليوم الاختراق) ---
 def evaluate_smart_regime_signal(df_15m, df_1h, btc_regime):
     if df_15m is None or df_1h is None or len(df_15m) < 40 or len(df_1h) < 55:
         return 'NONE', 0.0, "⏳ Loading Data"
@@ -714,10 +715,14 @@ def evaluate_smart_regime_signal(df_15m, df_1h, btc_regime):
     recent_min_width = float(df_15m['BB_WIDTH'].iloc[-9:-2].min())
     h1_adx = float(df_1h['ADX'].iloc[-2]) if 'ADX' in df_1h.columns else 20.0
 
+    # 1. جرب Breakout أولاً لو فيه ضغط بولينجر
     if recent_min_width <= 0.042:
         sig, score, status = evaluate_breakout_signal(df_15m, df_1h, btc_regime)
-        return sig, score + 0.5, f"[Auto:Breakout] {status}"
-    elif h1_adx >= 20.0:
+        if sig in ['BUY', 'SELL']:
+            return sig, score + 0.5, f"[Auto:Breakout] {status}"
+
+    # 2. لو مفيش اختراق فعلي، شوف الاتجاه أو النطاق العرضي حسب ADX
+    if h1_adx >= 20.0:
         sig, score, status = evaluate_pullback_signal(df_15m, df_1h, btc_regime)
         return sig, score + 0.3, f"[Auto:Pullback | ADX {h1_adx:.0f}] {status}"
     else:
