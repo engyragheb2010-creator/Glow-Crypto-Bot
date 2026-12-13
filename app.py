@@ -85,8 +85,8 @@ def archive_and_reset_log():
 st.set_page_config(page_title="8-Strategy Crypto Arena (OKX Futures)", layout="wide")
 st.title("⚔️ Sniper Bot — 8-Strategy Smart Paper Arena (OKX Futures)")
 
-JSONBIN_BIN_ID = "6b02bc93ffd5d16053d55d5d")
-JSONBIN_API_KEY = "$2a$10$Y2gG93ZSPm0TetpeSZzUJOjJejPRL42P17olP0s3edOSXMlmWCkFi")
+JSONBIN_BIN_ID = "6b02bc93ffd5d16053d55d5d"
+JSONBIN_API_KEY = "$2a$10$Y2gG93ZSPm0TetpeSZzUJOjJejPRL42P17olP0s3edOSXMlmWCkFi"
 
 # ==========================================
 # 2. إعدادات العملات والعمولة والذاكرة (وضع تجريبي بدون ربط حساب)
