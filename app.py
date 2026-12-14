@@ -202,7 +202,7 @@ def normalize_data(raw_data, default_start_cap=20.0):
                     if 'tp1_pct' not in tr:
                         tr['tp1_pct'] = abs(tr['tp1'] - entry) / max(entry, 1e-9) * 100.0
                     if 'tp1_split' not in tr:
-                        tr['tp1_split'] = 0.50
+                        tr['tp1_split'] = 0.70 if strat_key == 'range' else 0.50
             res[strat_key] = st_obj
         else:
             res[strat_key] = get_default_strategy_state(default_start_cap)
@@ -1244,7 +1244,7 @@ def update_strategy_trades(state, strat_type, live_prices, dfs_cache, default_ma
         lev = float(trade.get('leverage', default_lev))
         pos_size = margin * lev
         entry = float(trade['entry'])
-        tp1_split = float(trade.get('tp1_split', 0.50))
+        tp1_split = float(trade.get('tp1_split', 0.70 if strat_type == 'range' else 0.50))
         rem_split = 1.0 - tp1_split
 
         if trade.get('trade_closed', False):
@@ -1508,8 +1508,26 @@ def scan_strategy(state, strat_type, dfs_cache, live_prices, btc_regime, margin,
         for best in candidates[:slots_left]:
             exact_entry = fetch_exact_entry_price(best['sym'], best['fallback_price'])
             tp1, tp2, sl = calc_atr_levels(exact_entry, best['atr'], best['side'], strat_type=strat_type)
+
+            # ضبط أهداف Range ديناميكياً داخل حدود قناة البولينجر (شمعة مغلقة iloc[-2])
+            if strat_type == 'range':
+                df_15m_sym = dfs_cache.get((best['sym'], '15m'))
+                if df_15m_sym is not None and len(df_15m_sym) >= 25:
+                    bb_up = float(df_15m_sym['BB_UPPER'].iloc[-2])
+                    bb_low = float(df_15m_sym['BB_LOWER'].iloc[-2])
+                    if best['side'] == 'BUY':
+                        target_ceil = bb_up * 0.9975
+                        if target_ceil > exact_entry * 1.009:
+                            tp1 = exact_entry + (target_ceil - exact_entry) * 0.55
+                            tp2 = min(target_ceil, exact_entry * 1.028)
+                    else:
+                        target_floor = bb_low * 1.0025
+                        if target_floor < exact_entry * 0.991:
+                            tp1 = exact_entry - (exact_entry - target_floor) * 0.55
+                            tp2 = max(target_floor, exact_entry * 0.972)
+
             now_str = now_cairo().strftime('%Y-%m-%d %I:%M:%S %p')
-            tp1_split = 0.50
+            tp1_split = 0.70 if strat_type == 'range' else 0.50
 
             state['active_trades'][best['sym']] = {
                 'entry': exact_entry,
@@ -1557,7 +1575,7 @@ def render_arena_tab(state, strat_key, live_prices, radar_rows, default_margin, 
         sl = float(trade['sl'])
         tp1_done = trade.get('tp1_hit', False)
         tp1_usd = float(trade.get('tp1_pnl_usd', 0.0))
-        tp1_split = float(trade.get('tp1_split', 0.50))
+        tp1_split = float(trade.get('tp1_split', 0.70 if strat_key == 'range' else 0.50))
         rem_split = 1.0 - tp1_split
         split_pct_label = int(tp1_split * 100)
 
@@ -1662,7 +1680,7 @@ if st.sidebar.button("☁️ Force Cloud Sync Now"):
     save_data()
     st.rerun()
 
-st.sidebar.caption("📏 ATR (14): TP1 (50%) + Breakeven (+0.20%) + TP2 (50%) | 0.10% Fee")
+st.sidebar.caption("📏 ATR (14): TP1 + Breakeven (+0.20%) + TP2 | 0.10% Fee")
 st.sidebar.caption("🕒 Session Momentum Active: 09:00 AM – 10:00 PM Cairo (07–20 UTC)")
 
 trade_margin = st.sidebar.number_input("Margin / Trade ($):", min_value=1.0, value=5.0, step=0.5)
