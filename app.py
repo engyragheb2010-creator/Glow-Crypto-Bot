@@ -17,17 +17,21 @@ try:
 except Exception:
     CAIRO_TZ = timezone(timedelta(hours=2))
 
+
 def now_cairo():
     return datetime.now(CAIRO_TZ)
 
+
 def now_utc():
     return datetime.now(timezone.utc)
+
 
 # ==========================================
 # 0. إعداد سجل الأحداث المنظم والأرشفة (Structured Logging & Archiving)
 # ==========================================
 LOG_FILE = "paper_arena.log"
 ARCHIVE_DIR = "logs_archive"
+
 
 def setup_logger():
     logger = logging.getLogger("sniper_paper_arena")
@@ -45,7 +49,9 @@ def setup_logger():
         logger.addHandler(sh)
     return logger
 
+
 logger = setup_logger()
+
 
 def archive_and_reset_log():
     archived_path = None
@@ -79,11 +85,13 @@ def archive_and_reset_log():
     logger.info(f"=== NEW 8-STRATEGY PAPER ARENA STARTED (Previous log archived to: {archived_path or 'None'}) ===")
     return archived_path
 
+
 # ==========================================
 # 1. إعدادات الشاشة والربط السحابي (JSONBin)
 # ==========================================
 st.set_page_config(page_title="8-Strategy Crypto Arena (OKX Futures)", layout="wide")
 st.title("⚔️ Sniper Bot — 8-Strategy Smart Paper Arena (OKX Futures)")
+
 
 def _get_config_value(key_name, default=""):
     val = os.getenv(key_name)
@@ -94,10 +102,10 @@ def _get_config_value(key_name, default=""):
     except Exception:
         return default
 
-# ضع JSONBIN_BIN_ID و JSONBIN_API_KEY في ملف .env أو في Streamlit Secrets
-JSONBIN_BIN_ID = "6b02bc93ffd5d16053d55d5d"
-JSONBIN_API_KEY = "$2a$10$Y2gG93ZSPm0TetpeSZzUJOjJejPRL42P17olP0s3edOSXMlmWCkFi" 
 
+# ضع JSONBIN_BIN_ID و JSONBIN_API_KEY في ملف .env أو في Streamlit Secrets
+JSONBIN_BIN_ID ="6b02bc93ffd5d16053d55d5d" 
+JSONBIN_API_KEY ="$2a$10$Y2gG93ZSPm0TetpeSZzUJOjJejPRL42P17olP0s3edOSXMlmWCkFi" 
 
 
 # ==========================================
@@ -158,6 +166,7 @@ DAY_ARABIC = {
     "Sunday": "الأحد",
 }
 
+
 def get_default_strategy_state(start_balance=20.0):
     return {
         'active_trades': {},
@@ -166,14 +175,17 @@ def get_default_strategy_state(start_balance=20.0):
         'realized_pnl': start_balance
     }
 
+
 def get_default_data(start_balance=20.0):
     data = {'last_updated': 0.0}
     for key in ACTIVE_STRATEGIES:
         data[key] = get_default_strategy_state(start_balance)
     return data
 
+
 def is_cloud_configured():
     return bool(JSONBIN_BIN_ID and JSONBIN_API_KEY)
+
 
 def normalize_data(raw_data, default_start_cap=20.0):
     default = get_default_data(default_start_cap)
@@ -210,6 +222,7 @@ def normalize_data(raw_data, default_start_cap=20.0):
             res[strat_key] = get_default_strategy_state(default_start_cap)
     return res
 
+
 def push_to_cloud(data):
     if not is_cloud_configured():
         return False, "Not configured"
@@ -234,6 +247,7 @@ def push_to_cloud(data):
         st.session_state['cloud_sync_error'] = err_msg
         logger.error(f"Cloud push exception: {err_msg}")
         return False, err_msg
+
 
 def load_data():
     local_data = None
@@ -290,6 +304,7 @@ def load_data():
 
     return get_default_data(20.0)
 
+
 def save_data():
     data = st.session_state.bot_data
     data['last_updated'] = time.time()
@@ -300,6 +315,7 @@ def save_data():
         logger.warning(f"Local JSON save error: {e}")
     push_to_cloud(data)
 
+
 if 'last_cloud_sync' not in st.session_state:
     st.session_state['last_cloud_sync'] = None
 if 'cloud_sync_error' not in st.session_state:
@@ -307,6 +323,7 @@ if 'cloud_sync_error' not in st.session_state:
 if 'data_loaded' not in st.session_state:
     st.session_state.bot_data = load_data()
     st.session_state.data_loaded = True
+
 
 # ==========================================
 # 3. سحب بيانات السوق العامة من OKX Futures (بدون مفاتيح API)
@@ -320,12 +337,14 @@ def get_exchange():
     ex.load_markets()
     return ex
 
+
 exchange = None
 try:
     exchange = get_exchange()
 except Exception as e:
     logger.error(f"Error connecting to OKX Public Market Data: {e}")
     st.error(f"Error connecting to OKX Public Market Data: {e}")
+
 
 def fetch_live_prices_map(symbols):
     prices = {}
@@ -349,6 +368,7 @@ def fetch_live_prices_map(symbols):
                 logger.warning(f"fetch_ticker failed for {norm_s}: {inner_e}")
     return prices
 
+
 def fetch_exact_entry_price(symbol, fallback_price):
     if exchange is None:
         return float(fallback_price)
@@ -361,6 +381,7 @@ def fetch_exact_entry_price(symbol, fallback_price):
         logger.warning(f"Exact entry ticker fetch failed for {norm_s}: {e}")
     return float(fallback_price)
 
+
 def _compute_supertrend(df, period=10, multiplier=3.0):
     high = df['high'].values
     low = df['low'].values
@@ -370,7 +391,7 @@ def _compute_supertrend(df, period=10, multiplier=3.0):
     prev_c = np.roll(close, 1)
     prev_c[0] = close[0]
     tr = np.maximum(high - low, np.maximum(np.abs(high - prev_c), np.abs(low - prev_c)))
-    atr = pd.Series(tr).ewm(alpha=1/period, adjust=False).mean().values
+    atr = pd.Series(tr).ewm(alpha=1 / period, adjust=False).mean().values
 
     hl2 = (high + low) / 2.0
     basic_ub = hl2 + (multiplier * atr)
@@ -400,6 +421,7 @@ def _compute_supertrend(df, period=10, multiplier=3.0):
     df['ST_LINE'] = np.where(st_dir == 1, final_lb, final_ub)
     return df
 
+
 def _compute_indicators(df):
     for col in ['open', 'high', 'low', 'close', 'volume']:
         df[col] = pd.to_numeric(df[col], errors='coerce')
@@ -410,13 +432,13 @@ def _compute_indicators(df):
     df['EMA200'] = df['close'].ewm(span=200, adjust=False).mean()
 
     delta = df['close'].diff()
-    gain = delta.clip(lower=0).ewm(alpha=1/14, adjust=False).mean()
-    loss = (-delta.clip(upper=0)).ewm(alpha=1/14, adjust=False).mean()
+    gain = delta.clip(lower=0).ewm(alpha=1 / 14, adjust=False).mean()
+    loss = (-delta.clip(upper=0)).ewm(alpha=1 / 14, adjust=False).mean()
     rs = gain / loss.replace(0, np.nan)
     df['RSI'] = (100 - (100 / (1 + rs))).fillna(50.0)
 
-    gain7 = delta.clip(lower=0).ewm(alpha=1/7, adjust=False).mean()
-    loss7 = (-delta.clip(upper=0)).ewm(alpha=1/7, adjust=False).mean()
+    gain7 = delta.clip(lower=0).ewm(alpha=1 / 7, adjust=False).mean()
+    loss7 = (-delta.clip(upper=0)).ewm(alpha=1 / 7, adjust=False).mean()
     rs7 = gain7 / loss7.replace(0, np.nan)
     df['RSI7'] = (100 - (100 / (1 + rs7))).fillna(50.0)
 
@@ -439,22 +461,23 @@ def _compute_indicators(df):
         (df['high'] - prev_close).abs(),
         (df['low'] - prev_close).abs()
     ], axis=1).max(axis=1)
-    df['ATR'] = tr.ewm(alpha=1/14, adjust=False).mean().fillna(df['close'] * 0.007)
+    df['ATR'] = tr.ewm(alpha=1 / 14, adjust=False).mean().fillna(df['close'] * 0.007)
 
     # مؤشر ADX(14)
     up_move = df['high'].diff()
     down_move = -df['low'].diff()
     plus_dm = np.where((up_move > down_move) & (up_move > 0), up_move, 0.0)
     minus_dm = np.where((down_move > up_move) & (down_move > 0), down_move, 0.0)
-    tr_smooth = tr.ewm(alpha=1/14, adjust=False).mean().replace(0, np.nan)
-    plus_di = 100 * (pd.Series(plus_dm, index=df.index).ewm(alpha=1/14, adjust=False).mean() / tr_smooth)
-    minus_di = 100 * (pd.Series(minus_dm, index=df.index).ewm(alpha=1/14, adjust=False).mean() / tr_smooth)
+    tr_smooth = tr.ewm(alpha=1 / 14, adjust=False).mean().replace(0, np.nan)
+    plus_di = 100 * (pd.Series(plus_dm, index=df.index).ewm(alpha=1 / 14, adjust=False).mean() / tr_smooth)
+    minus_di = 100 * (pd.Series(minus_dm, index=df.index).ewm(alpha=1 / 14, adjust=False).mean() / tr_smooth)
     dx = (100 * (plus_di - minus_di).abs() / (plus_di + minus_di).replace(0, np.nan)).fillna(0.0)
-    df['ADX'] = dx.ewm(alpha=1/14, adjust=False).mean().fillna(20.0)
+    df['ADX'] = dx.ewm(alpha=1 / 14, adjust=False).mean().fillna(20.0)
 
     # مؤشر Supertrend(10, 3.0)
     df = _compute_supertrend(df, period=10, multiplier=3.0)
     return df
+
 
 @st.cache_data(ttl=120)
 def fetch_ohlcv_df(symbol, timeframe, limit=220):
@@ -468,6 +491,7 @@ def fetch_ohlcv_df(symbol, timeframe, limit=220):
         logger.warning(f"fetch_ohlcv_df failed for {symbol} ({timeframe}): {e}")
         return None
 
+
 @st.cache_data(ttl=60)
 def fetch_ohlcv_5m_df(symbol, limit=80):
     if exchange is None:
@@ -480,6 +504,7 @@ def fetch_ohlcv_5m_df(symbol, limit=80):
         logger.warning(f"fetch_ohlcv_5m_df failed for {symbol}: {e}")
         return None
 
+
 def get_btc_regime(df_btc_1h):
     if df_btc_1h is None or len(df_btc_1h) < 55:
         return 'NEUTRAL', 0.0
@@ -491,6 +516,7 @@ def get_btc_regime(df_btc_1h):
     elif c < e20 and c < e50:
         return 'BEARISH', c
     return 'NEUTRAL', c
+
 
 # ==========================================
 # 4. منطق الاستراتيجيات الثمانية (الشموع المغلقة فقط iloc[-2])
@@ -564,6 +590,7 @@ def evaluate_breakout_signal(df_15m, df_1h, btc_regime):
 
     return 'NONE', 0.0, f"👀 Vol Ready ({vol_ratio:.1f}x) — Inside Box (${box_low:.4f}–${box_up:.4f})"
 
+
 def evaluate_range_signal(df_15m, df_1h, btc_regime):
     if df_15m is None or df_1h is None or len(df_15m) < 40 or len(df_1h) < 55:
         return 'NONE', 0.0, "⏳ Loading Data"
@@ -628,6 +655,7 @@ def evaluate_range_signal(df_15m, df_1h, btc_regime):
 
     return 'NONE', 0.0, f"👀 Range Ready — Waiting Band Touch (${bb_low:.4f}–${bb_up:.4f})"
 
+
 def evaluate_pullback_signal(df_15m, df_1h, btc_regime):
     if df_15m is None or df_1h is None or len(df_15m) < 40 or len(df_1h) < 55:
         return 'NONE', 0.0, "⏳ Loading Data"
@@ -689,7 +717,8 @@ def evaluate_pullback_signal(df_15m, df_1h, btc_regime):
 
     return 'NONE', 0.0, "⏳ Waiting Pullback"
 
-# --- الاستراتيجية 4: Micro-Scalp 5m (متوازنة بين التصفية وسرعة الالتقاط) ---
+
+# --- الاستراتيجية 4: Micro-Scalp 5m (مُعدّلة لالتقاط تصحيحات الترند القوي بسلاسة) ---
 def evaluate_scalp_signal(df_5m, df_15m, btc_regime):
     if df_5m is None or df_15m is None or len(df_5m) < 40 or len(df_15m) < 55:
         return 'NONE', 0.0, "⏳ Loading 5m Data"
@@ -699,8 +728,8 @@ def evaluate_scalp_signal(df_5m, df_15m, btc_regime):
     m15_ema50 = float(df_15m['EMA50'].iloc[-2])
     m15_adx = float(df_15m['ADX'].iloc[-2]) if 'ADX' in df_15m.columns else 20.0
 
-    if m15_adx < 17.0:
-        return 'NONE', 0.0, f"😴 Choppy 15m (ADX {m15_adx:.1f} < 17) — Scalp Paused"
+    if m15_adx < 16.0:
+        return 'NONE', 0.0, f"😴 Choppy 15m (ADX {m15_adx:.1f} < 16) — Scalp Paused"
 
     c = float(df_5m['close'].iloc[-2])
     o = float(df_5m['open'].iloc[-2])
@@ -724,8 +753,8 @@ def evaluate_scalp_signal(df_5m, df_15m, btc_regime):
     candle_range = max(h - l, 1e-9)
     body_ratio = abs(c - o) / candle_range
 
-    if vol_ratio < 0.95:
-        return 'NONE', 0.0, f"😴 Low 5m Vol ({vol_ratio:.1f}x < 0.95x)"
+    if vol_ratio < 0.80:
+        return 'NONE', 0.0, f"😴 Low 5m Vol ({vol_ratio:.1f}x < 0.80x)"
 
     support_zone = max(ema21, vwap) if abs(ema21 - vwap) / max(c, 1e-9) < 0.008 else ema21
     resist_zone = min(ema21, vwap) if abs(ema21 - vwap) / max(c, 1e-9) < 0.008 else ema21
@@ -733,24 +762,25 @@ def evaluate_scalp_signal(df_5m, df_15m, btc_regime):
     if m15_close > m15_ema20 and m15_ema20 > m15_ema50:
         if btc_regime == 'BEARISH':
             return 'NONE', 0.0, "🛡️ Scalp LONG Blocked: BTC Bearish"
-        touched_sup = (l <= support_zone * 1.0018) or (prev_l <= prev_ema21 * 1.0018)
-        true_dip = min_rsi7 <= 42.0
-        if touched_sup and c > ema21 and c > o and body_ratio >= 0.30 and true_dip:
-            score = (50.0 - min_rsi7) + body_ratio + (vol_ratio * 0.5)
+        touched_sup = (l <= support_zone * 1.0022) or (prev_l <= prev_ema21 * 1.0022)
+        true_dip = min_rsi7 <= 46.0
+        if touched_sup and c > ema21 and c > o and body_ratio >= 0.28 and true_dip:
+            score = (52.0 - min_rsi7) + body_ratio + (vol_ratio * 0.5)
             return 'BUY', score, f"🚀 5m Scalp BUY (RSI7 {min_rsi7:.1f} | Vol {vol_ratio:.1f}x)"
         return 'NONE', 0.0, f"👀 15m Bull — Watching 5m Dip ~ ${support_zone:.4f} (RSI7 {rsi7:.0f})"
 
     if m15_close < m15_ema20 and m15_ema20 < m15_ema50:
         if btc_regime == 'BULLISH':
             return 'NONE', 0.0, "🛡️ Scalp SHORT Blocked: BTC Bullish"
-        touched_res = (h >= resist_zone * 0.9982) or (prev_h >= prev_ema21 * 0.9982)
-        true_pop = max_rsi7 >= 58.0
-        if touched_res and c < ema21 and c < o and body_ratio >= 0.30 and true_pop:
-            score = (max_rsi7 - 50.0) + body_ratio + (vol_ratio * 0.5)
+        touched_res = (h >= resist_zone * 0.9978) or (prev_h >= prev_ema21 * 0.9978)
+        true_pop = max_rsi7 >= 54.0
+        if touched_res and c < ema21 and c < o and body_ratio >= 0.28 and true_pop:
+            score = (max_rsi7 - 48.0) + body_ratio + (vol_ratio * 0.5)
             return 'SELL', score, f"🚀 5m Scalp SELL (RSI7 {max_rsi7:.1f} | Vol {vol_ratio:.1f}x)"
         return 'NONE', 0.0, f"👀 15m Bear — Watching 5m Rally ~ ${resist_zone:.4f} (RSI7 {rsi7:.0f})"
 
     return 'NONE', 0.0, "⏳ Waiting Aligned 15m Trend"
+
 
 # --- الاستراتيجية 5: Smart Auto-Regime (بدون أي منطقة ميتة بين الترند والرينج) ---
 def evaluate_smart_regime_signal(df_15m, df_1h, btc_regime):
@@ -791,14 +821,15 @@ def evaluate_smart_regime_signal(df_15m, df_1h, btc_regime):
     sig, score, status = evaluate_range_signal(df_15m, df_1h, btc_regime)
     return sig, score, f"[Auto:Range | ADX {h1_adx:.0f}] {status}"
 
-# --- الاستراتيجية 6: Supertrend + EMA200 (ركوب الموجات) ---
+
+# --- الاستراتيجية 6: Supertrend + EMA200 (مُعدّلة لقبول الانعكاس خلال آخر 3 شموع مغلقة) ---
 def evaluate_supertrend_signal(df_15m, df_1h, btc_regime):
     if df_15m is None or df_1h is None or len(df_15m) < 205 or len(df_1h) < 55:
         return 'NONE', 0.0, "⏳ Loading 200-Bar Data"
 
     h1_adx = float(df_1h['ADX'].iloc[-2]) if 'ADX' in df_1h.columns else 20.0
-    if h1_adx < 17.5:
-        return 'NONE', 0.0, f"😴 Sideways Chop (1H ADX {h1_adx:.1f} < 17.5) — ST Paused"
+    if h1_adx < 17.0:
+        return 'NONE', 0.0, f"😴 Sideways Chop (1H ADX {h1_adx:.1f} < 17) — ST Paused"
 
     c = float(df_15m['close'].iloc[-2])
     o = float(df_15m['open'].iloc[-2])
@@ -806,39 +837,40 @@ def evaluate_supertrend_signal(df_15m, df_1h, btc_regime):
     l = float(df_15m['low'].iloc[-2])
     ema200 = float(df_15m['EMA200'].iloc[-2])
     st_now = int(df_15m['ST_DIR'].iloc[-2])
-    st_prev = int(df_15m['ST_DIR'].iloc[-3])
+    recent_dirs = df_15m['ST_DIR'].iloc[-5:-2].values
     rsi = float(df_15m['RSI'].iloc[-2])
     vol = float(df_15m['volume'].iloc[-2])
     vol_avg = float(df_15m['VOL_SMA20'].iloc[-2])
     vol_ratio = (vol / vol_avg) if vol_avg > 0 else 1.0
     body_ratio = abs(c - o) / max(h - l, 1e-9)
 
-    if vol_ratio < 0.90 or body_ratio < 0.35:
+    if vol_ratio < 0.85 or body_ratio < 0.30:
         return 'NONE', 0.0, f"👀 ST Watching — Weak Flip Momentum (Vol {vol_ratio:.1f}x)"
 
-    # انعكاس صاعد جديد فوق EMA200
-    if st_now == 1 and st_prev == -1:
+    # انعكاس صاعد مؤكد فوق EMA200 خلال آخر 3 شموع مغلقة
+    if st_now == 1 and (-1 in recent_dirs):
         if c <= ema200:
             return 'NONE', 0.0, f"🛡️ ST Flip Blocked: Below EMA200 (${ema200:.4f})"
         if btc_regime == 'BEARISH':
             return 'NONE', 0.0, "🛡️ ST LONG Blocked: BTC Bearish"
-        if c > o and 46 <= rsi <= 74:
+        if c > o and 45 <= rsi <= 75:
             score = vol_ratio + ((c - ema200) / ema200 * 100.0)
-            return 'BUY', score, f"🌊 Supertrend Flip BUY (> EMA200 | ADX {h1_adx:.0f})"
+            return 'BUY', score, f"🌊 Supertrend BUY (> EMA200 | ADX {h1_adx:.0f})"
 
-    # انعكاس هابط جديد تحت EMA200
-    if st_now == -1 and st_prev == 1:
+    # انعكاس هابط مؤكد تحت EMA200 خلال آخر 3 شموع مغلقة
+    if st_now == -1 and (1 in recent_dirs):
         if c >= ema200:
             return 'NONE', 0.0, f"🛡️ ST Flip Blocked: Above EMA200 (${ema200:.4f})"
         if btc_regime == 'BULLISH':
             return 'NONE', 0.0, "🛡️ ST SHORT Blocked: BTC Bullish"
-        if c < o and 26 <= rsi <= 54:
+        if c < o and 25 <= rsi <= 55:
             score = vol_ratio + ((ema200 - c) / ema200 * 100.0)
-            return 'SELL', score, f"🌊 Supertrend Flip SELL (< EMA200 | ADX {h1_adx:.0f})"
+            return 'SELL', score, f"🌊 Supertrend SELL (< EMA200 | ADX {h1_adx:.0f})"
 
     trend_lbl = "Bullish 🟢" if st_now == 1 else "Bearish 🔴"
     ema_pos = "> EMA200" if c > ema200 else "< EMA200"
     return 'NONE', 0.0, f"👀 ST {trend_lbl} ({ema_pos}) — Waiting Flip"
+
 
 # --- الاستراتيجية 7: زخم الجلسات (Session Momentum: EU + US Active Hours) ---
 def evaluate_session_momentum_signal(df_15m, df_1h, btc_regime):
@@ -890,7 +922,8 @@ def evaluate_session_momentum_signal(df_15m, df_1h, btc_regime):
 
     return 'NONE', 0.0, f"👀 Session Active — Watching Range (${recent_low:.4f}–${recent_high:.4f})"
 
-# --- الاستراتيجية 8: ارتداد التشبع الحاد (RSI + Bollinger Extreme) ---
+
+# --- الاستراتيجية 8: ارتداد التشبع الحاد (مُعدّلة للسماح بالارتداد عند التشبع الحاد <=25 أو >=75) ---
 def evaluate_extreme_reversion_signal(df_15m, df_1h, btc_regime):
     if df_15m is None or df_1h is None or len(df_15m) < 40 or len(df_1h) < 55:
         return 'NONE', 0.0, "⏳ Loading Data"
@@ -917,21 +950,22 @@ def evaluate_extreme_reversion_signal(df_15m, df_1h, btc_regime):
 
     # اختراق الحد السفلي للبولينجر مع تشبع بيع حاد ثم إغلاق صاعد داخل البولينجر
     pierced_low = (l < bb_low) or (prev_l < prev_bb_low)
-    if pierced_low and c > bb_low and c > o and body_ratio >= 0.25 and min_rsi <= 28.0:
-        if btc_regime == 'BEARISH':
-            return 'NONE', 0.0, "🛡️ Extreme LONG Blocked: BTC Bearish"
+    if pierced_low and c > bb_low and c > o and body_ratio >= 0.22 and min_rsi <= 30.0:
+        if btc_regime == 'BEARISH' and min_rsi > 25.0:
+            return 'NONE', 0.0, f"🛡️ Extreme LONG Blocked: BTC Bearish (RSI {min_rsi:.1f} > 25)"
         score = (35.0 - min_rsi) + body_ratio
         return 'BUY', score, f"🎯 Extreme Oversold BUY (RSI {min_rsi:.1f} | BB Snapback)"
 
     # اختراق الحد العلوي للبولينجر مع تشبع شراء حاد ثم إغلاق هابط داخل البولينجر
     pierced_up = (h > bb_up) or (prev_h > prev_bb_up)
-    if pierced_up and c < bb_up and c < o and body_ratio >= 0.25 and max_rsi >= 72.0:
-        if btc_regime == 'BULLISH':
-            return 'NONE', 0.0, "🛡️ Extreme SHORT Blocked: BTC Bullish"
+    if pierced_up and c < bb_up and c < o and body_ratio >= 0.22 and max_rsi >= 70.0:
+        if btc_regime == 'BULLISH' and max_rsi < 75.0:
+            return 'NONE', 0.0, f"🛡️ Extreme SHORT Blocked: BTC Bullish (RSI {max_rsi:.1f} < 75)"
         score = (max_rsi - 65.0) + body_ratio
         return 'SELL', score, f"🎯 Extreme Overbought SELL (RSI {max_rsi:.1f} | BB Snapback)"
 
-    return 'NONE', 0.0, f"👀 Waiting Extreme RSI (Current: {rsi:.1f} | Target <=28 or >=72)"
+    return 'NONE', 0.0, f"👀 Waiting Extreme RSI (Current: {rsi:.1f} | Target <=30 or >=70)"
+
 
 # ==========================================
 # 5. دوال الإدارة والتحديث (النسخة المتوازنة + جدول المقارنة)
@@ -948,6 +982,7 @@ def format_duration(seconds):
         return f"{hours}h {mins}m"
     return f"{mins} mins"
 
+
 def calc_stats(state):
     closed = state['closed_trades']
     total = len(closed)
@@ -956,6 +991,7 @@ def calc_stats(state):
     win_rate = (wins / total * 100) if total > 0 else 0.0
     active_count = len(state['active_trades'])
     return total, wins, losses, win_rate, active_count
+
 
 def _parse_trade_date(dt_str):
     if not dt_str or dt_str == "N/A":
@@ -967,6 +1003,7 @@ def _parse_trade_date(dt_str):
             continue
     return None
 
+
 def get_earliest_trade_date(bot_data):
     earliest = None
     for strat_key in ACTIVE_STRATEGIES:
@@ -977,6 +1014,7 @@ def get_earliest_trade_date(bot_data):
                 earliest = t_date
     return earliest or now_cairo().date()
 
+
 def filter_closed_trades_by_date(closed_trades, start_date=None):
     if start_date is None:
         return closed_trades
@@ -986,6 +1024,7 @@ def filter_closed_trades_by_date(closed_trades, start_date=None):
         if t_date is None or t_date >= start_date:
             filtered.append(t)
     return filtered
+
 
 def build_strategy_readiness_df(bot_data, start_date=None, target_sample=20):
     strat_labels = {
@@ -1078,6 +1117,7 @@ def build_strategy_readiness_df(bot_data, start_date=None, target_sample=20):
 
     return pd.DataFrame(rows)
 
+
 def _extract_weekday_from_str(dt_str):
     if not dt_str or dt_str == "N/A":
         return None
@@ -1087,6 +1127,7 @@ def _extract_weekday_from_str(dt_str):
         except ValueError:
             continue
     return None
+
 
 def build_daily_performance_df(bot_data, start_date=None):
     stats = {
@@ -1134,6 +1175,7 @@ def build_daily_performance_df(bot_data, start_date=None):
         })
 
     return pd.DataFrame(rows)
+
 
 def evaluate_trade_excursions(trade, df_watch, live_price):
     side = trade.get('side', 'BUY')
@@ -1198,6 +1240,7 @@ def evaluate_trade_excursions(trade, df_watch, live_price):
 
     return tp1_reached, tp2_reached, sl_hit
 
+
 def evaluate_smart_time_exit(trade, strat_type, live_price, df_watch, elapsed_sec):
     if live_price is None:
         return False, False, ""
@@ -1243,6 +1286,7 @@ def evaluate_smart_time_exit(trade, strat_type, live_price, df_watch, elapsed_se
         return False, True, f"Rebounding ({elapsed_mins}m/{hard_mins}m)"
 
     return True, False, f"{base_mins}m Base Max"
+
 
 def update_strategy_trades(state, strat_type, live_prices, dfs_cache, default_margin, default_lev):
     changed = False
@@ -1398,6 +1442,7 @@ def update_strategy_trades(state, strat_type, live_prices, dfs_cache, default_ma
 
     return changed
 
+
 def calc_atr_levels(entry_price, atr_val, side, strat_type='pullback'):
     if strat_type == 'scalp':
         sl_dist = min(max(atr_val * 1.1, entry_price * 0.0040), entry_price * 0.0065)
@@ -1427,6 +1472,7 @@ def calc_atr_levels(entry_price, atr_val, side, strat_type='pullback'):
     if side == 'BUY':
         return entry_price + tp1_dist, entry_price + tp2_dist, entry_price - sl_dist
     return entry_price - tp1_dist, entry_price - tp2_dist, entry_price + sl_dist
+
 
 def scan_strategy(state, strat_type, dfs_cache, live_prices, btc_regime, margin, leverage):
     radar_rows = []
@@ -1566,6 +1612,7 @@ def scan_strategy(state, strat_type, dfs_cache, live_prices, btc_regime, margin,
 
     return radar_rows, changed
 
+
 def render_arena_tab(state, strat_key, live_prices, radar_rows, default_margin, default_lev):
     is_scalp = (strat_key == 'scalp')
     st.markdown(f"### 🟢 Active Trades (Max {MAX_CONCURRENT_TRADES} Concurrent — Auto-Archives on Close)")
@@ -1673,6 +1720,7 @@ def render_arena_tab(state, strat_key, live_prices, radar_rows, default_margin, 
     st.markdown("### 📡 Strategy Radar")
     st.dataframe(radar_rows, use_container_width=True, hide_index=True)
 
+
 # ==========================================
 # 6. الشريط الجانبي (Sidebar)
 # ==========================================
@@ -1721,6 +1769,7 @@ if st.sidebar.button("🔄 Reset All 8 Strategies ($20 Each)"):
     else:
         st.sidebar.success("All 8 strategies reset to equal starting capital!")
     st.rerun()
+
 
 # ==========================================
 # 7. لوحة التحكم الحية والمقارنة المباشرة
@@ -1829,5 +1878,6 @@ def live_arena_dashboard():
     st.markdown(f"### 📅 Daily Performance Tracker{filter_badge}")
     daily_df = build_daily_performance_df(st.session_state.bot_data, start_date=active_filter_date)
     st.dataframe(daily_df, use_container_width=True, hide_index=True)
+
 
 live_arena_dashboard()
