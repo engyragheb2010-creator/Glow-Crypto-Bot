@@ -95,8 +95,10 @@ def _get_config_value(key_name, default=""):
         return default
 
 # ضع JSONBIN_BIN_ID و JSONBIN_API_KEY في ملف .env أو في Streamlit Secrets
-JSONBIN_BIN_ID ="6b02bc93ffd5d16053d55d5d" 
-JSONBIN_API_KEY ="$2a$10$Y2gG93ZSPm0TetpeSZzUJOjJejPRL42P17olP0s3edOSXMlmWCkFi" 
+JSONBIN_BIN_ID = "6b02bc93ffd5d16053d55d5d"
+JSONBIN_API_KEY = "$2a$10$..."
+
+
 
 # ==========================================
 # 2. إعدادات العملات والعمولة والذاكرة (وضع تجريبي بدون ربط حساب)
@@ -502,10 +504,11 @@ def evaluate_breakout_signal(df_15m, df_1h, btc_regime):
     if 21 <= utc_hour <= 23:
         return 'NONE', 0.0, f"🌙 Low-Liquidity Window ({utc_hour:02d}:00 UTC) — Breakout Paused"
 
-    # فلتر ADX لمنع الاختراقات الكاذبة في السوق العرضي
+    # السماح بالاختراق عند بداية صعود الزخم (ADX صاعد أو >= 18) دون اشتراط ADX مرتفع مسبقاً أثناء الضغط
     h1_adx = float(df_1h['ADX'].iloc[-2]) if 'ADX' in df_1h.columns else 20.0
-    if h1_adx < 21.0:
-        return 'NONE', 0.0, f"😴 Sideways Market (1H ADX {h1_adx:.1f} < 21) — Breakout Blocked"
+    prev_h1_adx = float(df_1h['ADX'].iloc[-3]) if 'ADX' in df_1h.columns else h1_adx
+    if h1_adx < 18.0 and h1_adx <= prev_h1_adx:
+        return 'NONE', 0.0, f"😴 Flat Momentum (1H ADX {h1_adx:.1f}) — Waiting Expansion"
 
     c = float(df_15m['close'].iloc[-2])
     o = float(df_15m['open'].iloc[-2])
@@ -514,13 +517,12 @@ def evaluate_breakout_signal(df_15m, df_1h, btc_regime):
     vol = float(df_15m['volume'].iloc[-2])
     vol_avg = float(df_15m['VOL_SMA20'].iloc[-2])
 
-    # كسر البولينجر + قمة/قاع آخر 12 شمعة مغلقة لتأكيد اختراق الصندوق
-    box_up = max(float(df_15m['BB_UPPER'].iloc[-3]), float(df_15m['high'].iloc[-14:-2].max()))
-    box_low = min(float(df_15m['BB_LOWER'].iloc[-3]), float(df_15m['low'].iloc[-14:-2].min()))
+    box_up = max(float(df_15m['BB_UPPER'].iloc[-3]), float(df_15m['high'].iloc[-10:-2].max()))
+    box_low = min(float(df_15m['BB_LOWER'].iloc[-3]), float(df_15m['low'].iloc[-10:-2].min()))
     rsi = float(df_15m['RSI'].iloc[-2])
 
     recent_min_width = float(df_15m['BB_WIDTH'].iloc[-9:-2].min())
-    is_squeezed = recent_min_width <= 0.042
+    is_squeezed = recent_min_width <= 0.045
 
     vol_ratio = (vol / vol_avg) if vol_avg > 0 else 0.0
     candle_range = max(h - l, 1e-9)
@@ -531,15 +533,15 @@ def evaluate_breakout_signal(df_15m, df_1h, btc_regime):
     h1_ema50 = float(df_1h['EMA50'].iloc[-2])
 
     if not is_squeezed:
-        return 'NONE', 0.0, f"😴 No Squeeze (BB {recent_min_width*100:.1f}% > 4.2%)"
+        return 'NONE', 0.0, f"😴 No Squeeze (BB {recent_min_width*100:.1f}% > 4.5%)"
 
-    if vol_ratio < 1.65:
-        return 'NONE', 0.0, f"👀 Squeezed ({recent_min_width*100:.1f}%) — Low Vol ({vol_ratio:.1f}x < 1.65x)"
+    if vol_ratio < 1.45:
+        return 'NONE', 0.0, f"👀 Squeezed ({recent_min_width*100:.1f}%) — Low Vol ({vol_ratio:.1f}x < 1.45x)"
 
     if c > box_up and c > o:
-        if body_ratio < 0.55:
-            return 'NONE', 0.0, f"🕯️ Weak LONG Break Body ({body_ratio*100:.0f}% < 55%)"
-        if not (52 <= rsi <= 76):
+        if body_ratio < 0.48:
+            return 'NONE', 0.0, f"🕯️ Weak LONG Break Body ({body_ratio*100:.0f}% < 48%)"
+        if not (50 <= rsi <= 78):
             return 'NONE', 0.0, f"📊 LONG RSI Out of Range ({rsi:.1f})"
         if not (h1_close > h1_ema50 and h1_close > h1_ema20):
             return 'NONE', 0.0, "🛡️ LONG Blocked: Weak 1H Trend"
@@ -549,9 +551,9 @@ def evaluate_breakout_signal(df_15m, df_1h, btc_regime):
         return 'BUY', score, f"⚡ Breakout BUY (Vol {vol_ratio:.1f}x | ADX {h1_adx:.0f})"
 
     if c < box_low and c < o:
-        if body_ratio < 0.55:
-            return 'NONE', 0.0, f"🕯️ Weak Break Body ({body_ratio*100:.0f}% < 55%)"
-        if not (24 <= rsi <= 48):
+        if body_ratio < 0.48:
+            return 'NONE', 0.0, f"🕯️ Weak Break Body ({body_ratio*100:.0f}% < 48%)"
+        if not (22 <= rsi <= 50):
             return 'NONE', 0.0, f"📊 RSI Out of Range ({rsi:.1f})"
         if not (h1_close < h1_ema50 and h1_close < h1_ema20):
             return 'NONE', 0.0, "🛡️ Blocked by 1H Trend"
@@ -567,8 +569,8 @@ def evaluate_range_signal(df_15m, df_1h, btc_regime):
         return 'NONE', 0.0, "⏳ Loading Data"
 
     h1_adx = float(df_1h['ADX'].iloc[-2]) if 'ADX' in df_1h.columns else 20.0
-    if h1_adx >= 25.0:
-        return 'NONE', 0.0, f"⏸️ High Trend Strength (ADX {h1_adx:.1f} >= 25) — Range Paused"
+    if h1_adx >= 26.0:
+        return 'NONE', 0.0, f"⏸️ High Trend Strength (ADX {h1_adx:.1f} >= 26) — Range Paused"
 
     h1_close = float(df_1h['close'].iloc[-2])
     h1_ema20 = float(df_1h['EMA20'].iloc[-2])
@@ -635,10 +637,10 @@ def evaluate_pullback_signal(df_15m, df_1h, btc_regime):
     if 21 <= utc_hour <= 23:
         return 'NONE', 0.0, f"🌙 Low-Liquidity Window ({utc_hour:02d}:00 UTC) — Pullback Paused"
 
-    # التأكد من وجود زخم ترند حقيقي على فريم الساعة (ADX >= 22)
+    # التأكد من وجود اتجاه واضح على فريم الساعة (ADX >= 19)
     h1_adx = float(df_1h['ADX'].iloc[-2]) if 'ADX' in df_1h.columns else 20.0
-    if h1_adx < 22.0:
-        return 'NONE', 0.0, f"😴 Weak 1H Trend (ADX {h1_adx:.1f} < 22) — Waiting Strength"
+    if h1_adx < 19.0:
+        return 'NONE', 0.0, f"😴 Weak 1H Trend (ADX {h1_adx:.1f} < 19) — Waiting Strength"
 
     h1_close = float(df_1h['close'].iloc[-2])
     h1_ema20 = float(df_1h['EMA20'].iloc[-2])
@@ -670,8 +672,8 @@ def evaluate_pullback_signal(df_15m, df_1h, btc_regime):
     if h1_bull:
         if btc_regime == 'BEARISH':
             return 'NONE', 0.0, "🛡️ LONG Blocked: BTC Bearish"
-        touched_ema = (l <= ema20 * 1.002) or (prev_l <= prev_ema20 * 1.002)
-        if touched_ema and c > (ema20 * 1.0005) and c > o and body_ratio >= 0.38 and vol_ratio >= 1.05 and 43 <= rsi <= 63:
+        touched_ema = (l <= ema20 * 1.003) or (prev_l <= prev_ema20 * 1.003)
+        if touched_ema and c > (ema20 * 1.0003) and c > o and body_ratio >= 0.32 and vol_ratio >= 0.80 and 42 <= rsi <= 65:
             score = (65.0 - abs(rsi - 52.0)) + body_ratio
             return 'BUY', score, f"📈 EMA20 Pullback BUY (RSI {rsi:.1f} | Vol {vol_ratio:.1f}x)"
         return 'NONE', 0.0, f"👀 1H Bull — Watching Confirmed Pullback ~ ${ema20:.4f}"
@@ -679,15 +681,15 @@ def evaluate_pullback_signal(df_15m, df_1h, btc_regime):
     if h1_bear:
         if btc_regime == 'BULLISH':
             return 'NONE', 0.0, "🛡️ Blocked by BTC Bullish"
-        touched_ema = (h >= ema20 * 0.998) or (prev_h >= prev_ema20 * 0.998)
-        if touched_ema and c < (ema20 * 0.9995) and c < o and body_ratio >= 0.38 and vol_ratio >= 1.05 and 37 <= rsi <= 57:
+        touched_ema = (h >= ema20 * 0.997) or (prev_h >= prev_ema20 * 0.997)
+        if touched_ema and c < (ema20 * 0.9997) and c < o and body_ratio >= 0.32 and vol_ratio >= 0.80 and 35 <= rsi <= 58:
             score = (65.0 - abs(rsi - 48.0)) + body_ratio
             return 'SELL', score, f"📉 EMA20 Pullback SELL (RSI {rsi:.1f} | Vol {vol_ratio:.1f}x)"
         return 'NONE', 0.0, f"👀 1H Bear — Watching Pullback ~ ${ema20:.4f}"
 
     return 'NONE', 0.0, "⏳ Waiting Pullback"
 
-# --- الاستراتيجية 4: Micro-Scalp 5m (المعدّلة لتصفية ضوضاء الـ 5 دقائق) ---
+# --- الاستراتيجية 4: Micro-Scalp 5m (متوازنة بين التصفية وسرعة الالتقاط) ---
 def evaluate_scalp_signal(df_5m, df_15m, btc_regime):
     if df_5m is None or df_15m is None or len(df_5m) < 40 or len(df_15m) < 55:
         return 'NONE', 0.0, "⏳ Loading 5m Data"
@@ -697,9 +699,8 @@ def evaluate_scalp_signal(df_5m, df_15m, btc_regime):
     m15_ema50 = float(df_15m['EMA50'].iloc[-2])
     m15_adx = float(df_15m['ADX'].iloc[-2]) if 'ADX' in df_15m.columns else 20.0
 
-    # منع السكالبينج في السوق العرضي الميت على فريم الـ 15 دقيقة
-    if m15_adx < 20.0:
-        return 'NONE', 0.0, f"😴 Choppy 15m (ADX {m15_adx:.1f} < 20) — Scalp Paused"
+    if m15_adx < 17.0:
+        return 'NONE', 0.0, f"😴 Choppy 15m (ADX {m15_adx:.1f} < 17) — Scalp Paused"
 
     c = float(df_5m['close'].iloc[-2])
     o = float(df_5m['open'].iloc[-2])
@@ -723,56 +724,66 @@ def evaluate_scalp_signal(df_5m, df_15m, btc_regime):
     candle_range = max(h - l, 1e-9)
     body_ratio = abs(c - o) / candle_range
 
-    # اشتراط فوليوم أعلى من المتوسط لتجنب الانزلاق والعمولات
-    if vol_ratio < 1.15:
-        return 'NONE', 0.0, f"😴 Low 5m Vol ({vol_ratio:.1f}x < 1.15x)"
+    if vol_ratio < 0.95:
+        return 'NONE', 0.0, f"😴 Low 5m Vol ({vol_ratio:.1f}x < 0.95x)"
 
     support_zone = max(ema21, vwap) if abs(ema21 - vwap) / max(c, 1e-9) < 0.008 else ema21
     resist_zone = min(ema21, vwap) if abs(ema21 - vwap) / max(c, 1e-9) < 0.008 else ema21
 
-    if m15_close > m15_ema20 and m15_ema20 > m15_ema50 and ema21 > prev_ema21:
+    if m15_close > m15_ema20 and m15_ema20 > m15_ema50:
         if btc_regime == 'BEARISH':
             return 'NONE', 0.0, "🛡️ Scalp LONG Blocked: BTC Bearish"
-        touched_sup = (l <= support_zone * 1.0012) or (prev_l <= prev_ema21 * 1.0012)
-        true_dip = min_rsi7 <= 36.0
-        if touched_sup and c > ema21 and c > o and body_ratio >= 0.38 and true_dip:
-            score = (45.0 - min_rsi7) + body_ratio + (vol_ratio * 0.5)
+        touched_sup = (l <= support_zone * 1.0018) or (prev_l <= prev_ema21 * 1.0018)
+        true_dip = min_rsi7 <= 42.0
+        if touched_sup and c > ema21 and c > o and body_ratio >= 0.30 and true_dip:
+            score = (50.0 - min_rsi7) + body_ratio + (vol_ratio * 0.5)
             return 'BUY', score, f"🚀 5m Scalp BUY (RSI7 {min_rsi7:.1f} | Vol {vol_ratio:.1f}x)"
         return 'NONE', 0.0, f"👀 15m Bull — Watching 5m Dip ~ ${support_zone:.4f} (RSI7 {rsi7:.0f})"
 
-    if m15_close < m15_ema20 and m15_ema20 < m15_ema50 and ema21 < prev_ema21:
+    if m15_close < m15_ema20 and m15_ema20 < m15_ema50:
         if btc_regime == 'BULLISH':
             return 'NONE', 0.0, "🛡️ Scalp SHORT Blocked: BTC Bullish"
-        touched_res = (h >= resist_zone * 0.9988) or (prev_h >= prev_ema21 * 0.9988)
-        true_pop = max_rsi7 >= 64.0
-        if touched_res and c < ema21 and c < o and body_ratio >= 0.38 and true_pop:
-            score = (max_rsi7 - 55.0) + body_ratio + (vol_ratio * 0.5)
+        touched_res = (h >= resist_zone * 0.9982) or (prev_h >= prev_ema21 * 0.9982)
+        true_pop = max_rsi7 >= 58.0
+        if touched_res and c < ema21 and c < o and body_ratio >= 0.30 and true_pop:
+            score = (max_rsi7 - 50.0) + body_ratio + (vol_ratio * 0.5)
             return 'SELL', score, f"🚀 5m Scalp SELL (RSI7 {max_rsi7:.1f} | Vol {vol_ratio:.1f}x)"
         return 'NONE', 0.0, f"👀 15m Bear — Watching 5m Rally ~ ${resist_zone:.4f} (RSI7 {rsi7:.0f})"
 
-    return 'NONE', 0.0, "⏳ Waiting Aligned 5m/15m Trend"
+    return 'NONE', 0.0, "⏳ Waiting Aligned 15m Trend"
 
-# --- الاستراتيجية 5: Smart Auto-Regime (المعدّلة لتصنيف حالة السوق بدقة) ---
+# --- الاستراتيجية 5: Smart Auto-Regime (بدون أي منطقة ميتة بين الترند والرينج) ---
 def evaluate_smart_regime_signal(df_15m, df_1h, btc_regime):
     if df_15m is None or df_1h is None or len(df_15m) < 40 or len(df_1h) < 55:
         return 'NONE', 0.0, "⏳ Loading Data"
 
     recent_min_width = float(df_15m['BB_WIDTH'].iloc[-9:-2].min())
     h1_adx = float(df_1h['ADX'].iloc[-2]) if 'ADX' in df_1h.columns else 20.0
-    prev_h1_adx = float(df_1h['ADX'].iloc[-3]) if 'ADX' in df_1h.columns else h1_adx
-    adx_rising = h1_adx >= (prev_h1_adx - 0.5)
+    h1_close = float(df_1h['close'].iloc[-2])
+    h1_ema20 = float(df_1h['EMA20'].iloc[-2])
+    h1_ema50 = float(df_1h['EMA50'].iloc[-2])
 
-    # 1. وضع الترند الحقيقي (ADX >= 24 وصاعد): اختراق مع ضغط بولينجر أو ارتداد ترند
-    if h1_adx >= 24.0 and adx_rising:
-        if recent_min_width <= 0.042:
+    ema_gap = abs(h1_ema20 - h1_ema50) / max(h1_ema50, 1e-9)
+    strong_h1_trend = (
+        ((h1_close > h1_ema50 * 1.010) and (h1_ema20 > h1_ema50) and (ema_gap > 0.014))
+        or ((h1_close < h1_ema50 * 0.990) and (h1_ema20 < h1_ema50) and (ema_gap > 0.014))
+    )
+
+    # 1. وضع الترند (ADX >= 21 أو ترند ساعة واضح): Breakout -> Pullback -> Session Momentum
+    if h1_adx >= 21.0 or strong_h1_trend:
+        if recent_min_width <= 0.045:
             sig, score, status = evaluate_breakout_signal(df_15m, df_1h, btc_regime)
             if sig in ['BUY', 'SELL']:
                 return sig, score + 0.5, f"[Auto:Breakout | ADX {h1_adx:.0f}] {status}"
 
         sig, score, status = evaluate_pullback_signal(df_15m, df_1h, btc_regime)
-        return sig, score + 0.3, f"[Auto:Pullback | ADX {h1_adx:.0f}] {status}"
+        if sig in ['BUY', 'SELL']:
+            return sig, score + 0.3, f"[Auto:Pullback | ADX {h1_adx:.0f}] {status}"
 
-    # 2. وضع السوق العرضي أو الانتقالي (ADX < 24): أولوية لارتداد التشبع ثم ارتداد النطاق
+        sess_sig, sess_score, sess_status = evaluate_session_momentum_signal(df_15m, df_1h, btc_regime)
+        return sess_sig, sess_score + 0.2, f"[Auto:Session | ADX {h1_adx:.0f}] {sess_status}"
+
+    # 2. وضع السوق العرضي (ADX < 21 ولا يوجد ترند قوي): Extreme -> Range
     ext_sig, ext_score, ext_status = evaluate_extreme_reversion_signal(df_15m, df_1h, btc_regime)
     if ext_sig in ['BUY', 'SELL']:
         return ext_sig, ext_score + 0.4, f"[Auto:Extreme | ADX {h1_adx:.0f}] {ext_status}"
@@ -780,14 +791,14 @@ def evaluate_smart_regime_signal(df_15m, df_1h, btc_regime):
     sig, score, status = evaluate_range_signal(df_15m, df_1h, btc_regime)
     return sig, score, f"[Auto:Range | ADX {h1_adx:.0f}] {status}"
 
-# --- الاستراتيجية 6: Supertrend + EMA200 (ركوب الموجات مع فلتر زخم) ---
+# --- الاستراتيجية 6: Supertrend + EMA200 (ركوب الموجات) ---
 def evaluate_supertrend_signal(df_15m, df_1h, btc_regime):
     if df_15m is None or df_1h is None or len(df_15m) < 205 or len(df_1h) < 55:
         return 'NONE', 0.0, "⏳ Loading 200-Bar Data"
 
     h1_adx = float(df_1h['ADX'].iloc[-2]) if 'ADX' in df_1h.columns else 20.0
-    if h1_adx < 22.0:
-        return 'NONE', 0.0, f"😴 Sideways Chop (1H ADX {h1_adx:.1f} < 22) — ST Paused"
+    if h1_adx < 17.5:
+        return 'NONE', 0.0, f"😴 Sideways Chop (1H ADX {h1_adx:.1f} < 17.5) — ST Paused"
 
     c = float(df_15m['close'].iloc[-2])
     o = float(df_15m['open'].iloc[-2])
@@ -802,7 +813,7 @@ def evaluate_supertrend_signal(df_15m, df_1h, btc_regime):
     vol_ratio = (vol / vol_avg) if vol_avg > 0 else 1.0
     body_ratio = abs(c - o) / max(h - l, 1e-9)
 
-    if vol_ratio < 1.15 or body_ratio < 0.45:
+    if vol_ratio < 0.90 or body_ratio < 0.35:
         return 'NONE', 0.0, f"👀 ST Watching — Weak Flip Momentum (Vol {vol_ratio:.1f}x)"
 
     # انعكاس صاعد جديد فوق EMA200
@@ -811,7 +822,7 @@ def evaluate_supertrend_signal(df_15m, df_1h, btc_regime):
             return 'NONE', 0.0, f"🛡️ ST Flip Blocked: Below EMA200 (${ema200:.4f})"
         if btc_regime == 'BEARISH':
             return 'NONE', 0.0, "🛡️ ST LONG Blocked: BTC Bearish"
-        if c > o and 48 <= rsi <= 72:
+        if c > o and 46 <= rsi <= 74:
             score = vol_ratio + ((c - ema200) / ema200 * 100.0)
             return 'BUY', score, f"🌊 Supertrend Flip BUY (> EMA200 | ADX {h1_adx:.0f})"
 
@@ -821,7 +832,7 @@ def evaluate_supertrend_signal(df_15m, df_1h, btc_regime):
             return 'NONE', 0.0, f"🛡️ ST Flip Blocked: Above EMA200 (${ema200:.4f})"
         if btc_regime == 'BULLISH':
             return 'NONE', 0.0, "🛡️ ST SHORT Blocked: BTC Bullish"
-        if c < o and 28 <= rsi <= 52:
+        if c < o and 26 <= rsi <= 54:
             score = vol_ratio + ((ema200 - c) / ema200 * 100.0)
             return 'SELL', score, f"🌊 Supertrend Flip SELL (< EMA200 | ADX {h1_adx:.0f})"
 
@@ -1389,7 +1400,6 @@ def update_strategy_trades(state, strat_type, live_prices, dfs_cache, default_ma
 
 def calc_atr_levels(entry_price, atr_val, side, strat_type='pullback'):
     if strat_type == 'scalp':
-        # نسبة عائد للمخاطرة إيجابية بعد العمولات (R:R ~ 1:1.5 عند TP1 و 1:2.5 عند TP2)
         sl_dist = min(max(atr_val * 1.1, entry_price * 0.0040), entry_price * 0.0065)
         tp1_dist = min(max(atr_val * 1.5, entry_price * 0.0075), entry_price * 0.0110)
         tp2_dist = min(max(atr_val * 2.6, entry_price * 0.0130), entry_price * 0.0200)
