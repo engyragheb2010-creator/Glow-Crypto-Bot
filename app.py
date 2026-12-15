@@ -96,7 +96,7 @@ def _get_config_value(key_name, default=""):
 
 # ضع JSONBIN_BIN_ID و JSONBIN_API_KEY في ملف .env أو في Streamlit Secrets
 JSONBIN_BIN_ID = "6b02bc93ffd5d16053d55d5d"
-JSONBIN_API_KEY = "$2a$10$..."
+JSONBIN_API_KEY = "$2a$10$Y2gG93ZSPm0TetpeSZzUJOjJejPRL42P17olP0s3edOSXMlmWCkFi" 
 
 
 
