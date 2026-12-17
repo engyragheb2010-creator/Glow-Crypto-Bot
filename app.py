@@ -103,7 +103,7 @@ def _get_config_value(key_name, default=""):
         return default
 
 
-# ضع JSONBIN_BIN_ID و JSONBIN_API_KEY في ملف .env أو في Streamlit Secrets
+# ضع JSONBIN_BIN_ID و JSONBIN_API_KEY في متغيرات البيئة أو في Streamlit Secrets
 JSONBIN_BIN_ID ="6b02bc93ffd5d16053d55d5d" 
 JSONBIN_API_KEY ="$2a$10$Y2gG93ZSPm0TetpeSZzUJOjJejPRL42P17olP0s3edOSXMlmWCkFi" 
 
@@ -1382,14 +1382,21 @@ def update_strategy_trades(state, strat_type, live_prices, dfs_cache, default_ma
             if tp2_reached and not sl_hit:
                 close_p = tp2
                 move_pct = abs(close_p - entry) / entry
-                if tp1_done:
-                    rem_pos = pos_size * rem_split
-                    rem_net = (rem_pos * move_pct) - (rem_pos * OKX_ROUND_TRIP_FEE)
-                    total_net = tp1_usd + rem_net
-                    close_reason = f"🎯 TP1 (+{tp1_pct:.2f}%) + 🚀 TP2 Hit (+{move_pct*100:.2f}%)"
+                if not tp1_done:
+                    # محاكاة مطابقة لأوامر TP1/TP2 على OKX:
+                    # حتى لو السعر قفز فوق الهدفين معاً، نقفل tp1_split عند TP1 والباقي عند TP2
+                    part_pos = pos_size * tp1_split
+                    tp1_move_pct = min(abs(tp1 - entry) / entry, move_pct)
+                    tp1_usd = (part_pos * tp1_move_pct) - (part_pos * OKX_ROUND_TRIP_FEE)
+                    tp1_pct = tp1_move_pct * 100.0
+                    split_tag = " [Gap Split]"
                 else:
-                    total_net = (pos_size * move_pct) - (pos_size * OKX_ROUND_TRIP_FEE)
-                    close_reason = f"🚀 Full Target Hit (+{move_pct*100:.2f}%)"
+                    split_tag = ""
+
+                rem_pos = pos_size * rem_split
+                rem_net = (rem_pos * move_pct) - (rem_pos * OKX_ROUND_TRIP_FEE)
+                total_net = tp1_usd + rem_net
+                close_reason = f"🎯 TP1 (+{tp1_pct:.2f}%) + 🚀 TP2 Hit (+{move_pct*100:.2f}%){split_tag}"
                 cooldown_mins = 15 if is_scalp else 45
             elif sl_hit:
                 close_p = float(trade['sl'])
