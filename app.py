@@ -157,8 +157,10 @@ ALL_KNOWN_KEYS = ['breakout', 'smc', 'range', 'pullback', 'scalp', 'smart', 'sup
 DATA_FILE = 'trades_data_arena.json'
 OKX_ROUND_TRIP_FEE = 0.0015  # 0.15% عمولة دخول وخروج متحفظة شاملة هامش الانزلاق السعري
 MAX_CONCURRENT_TRADES = 2    # حد أقصى صفقتين مفتوحتين لكل استراتيجية
-DAILY_MAX_LOSS_PCT = 0.025   # 2.5% أقصى خسارة يومية لكل استراتيجية (مثلاً -$0.50 من $20)
-DAILY_MAX_CONSEC_SL = 2      # قفل باقي يوم UTC بعد ضرب ستوبين (SL) متتاليين
+DAILY_MAX_LOSS_PCT = 1.0     # تعطيل القفل اليومي مؤقتاً للتقييم
+DAILY_MAX_CONSEC_SL = 999    # تعطيل قفل الستوبات المتتالية مؤقتاً
+
+
 
 STRATEGY_TIME_RULES = {
     'scalp':      {'tf_sec': 900, 'base_candles': 8,  'grace_candles': 4},  # 120m + 60m = 180m (15m)
