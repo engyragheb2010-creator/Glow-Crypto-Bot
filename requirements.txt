@@ -1,6 +1,7 @@
 streamlit
 ccxt
 pandas
-pandas-ta
-streamlit-autorefresh
-
+numpy
+requests
+python-dotenv
+tzdata
