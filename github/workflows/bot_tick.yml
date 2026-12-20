@@ -1,0 +1,27 @@
+name: OKX Paper Engine Tick
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: okx-paper-engine
+  cancel-in-progress: false
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+      - run: pip install -r requirements.txt
+      - name: Run single engine cycle
+        env:
+          JSONBIN_BIN_ID: ${{ secrets.JSONBIN_BIN_ID }}
+          JSONBIN_API_KEY: ${{ secrets.JSONBIN_API_KEY }}
+          JSONBIN_AUTH_TYPE: "master"
+          HEARTBEAT_INTERVAL_SEC: "1800"
+        run: python engine.py --once
