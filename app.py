@@ -52,14 +52,26 @@ def _get_secret(key_name, default=""):
 # يوضعان في Streamlit Secrets فقط — بدون أي مفاتيح مكتوبة داخل الكود
 JSONBIN_BIN_ID = str(_get_secret("JSONBIN_BIN_ID", "")).strip()
 JSONBIN_READ_KEY = str(_get_secret("JSONBIN_READ_KEY", "")).strip()  # X-Access-Key (Read Only)
-JSONBIN_MASTER_FALLBACK = str(_get_secret("JSONBIN_API_KEY", "")).strip()
+JSONBIN_MASTER_FALLBACK = str(_get_secret("JSONBIN_API_KEY", "") or _get_secret("JSONBIN_MASTER_KEY", "")).strip()
+JSONBIN_AUTH_TYPE = str(_get_secret("JSONBIN_AUTH_TYPE", "master")).strip().lower()
 
 
 def _read_headers():
     # لا نرسل الهيدرين معاً حتى لا يطغى X-Master-Key على X-Access-Key
     if JSONBIN_READ_KEY:
         return {"X-Access-Key": JSONBIN_READ_KEY}
+    if JSONBIN_AUTH_TYPE == "access":
+        return {"X-Access-Key": JSONBIN_MASTER_FALLBACK}
     return {"X-Master-Key": JSONBIN_MASTER_FALLBACK}
+
+
+def _write_headers():
+    headers = {"Content-Type": "application/json", "X-Bin-Versioning": "false"}
+    if JSONBIN_AUTH_TYPE == "access":
+        headers["X-Access-Key"] = JSONBIN_MASTER_FALLBACK
+    else:
+        headers["X-Master-Key"] = JSONBIN_MASTER_FALLBACK
+    return headers
 
 
 @st.cache_data(ttl=60, show_spinner=False)
@@ -190,18 +202,17 @@ def render_arena_tab(state, strat_key, live_prices, radar_rows, default_margin, 
 # الشريط الجانبي (للعرض والتصفية فقط)
 # ==========================================
 st.sidebar.markdown("### 🧪 Paper Arena Viewer (v2.1)")
-st.sidebar.info("🔒 هذه الواجهة **للعرض فقط** ولا تكتب على JSONBin لتجنب تضارب البيانات مع `engine.py`.")
+st.sidebar.info("🔒 هذه الواجهة **للعرض فقط** ولا تكتب على JSONBin لتجنب تضارب البيانات مع `engine.py` (ما عدا زر الـ Reset أدناه).")
 
 if st.sidebar.button("🔄 Refresh Cloud Data Now"):
     read_cloud_state.clear()
     fetch_ohlcv_cached.clear()
     st.rerun()
 
-st.sidebar.caption(f"📏 Fee: {OKX_ROUND_TRIP_FEE * 100:.2f}% Round-Trip | TP1 (50-70%) + BE (+0.20%)")
-st.sidebar.caption("🚀 Scalp v2.1: 15m (SL -0.70% | TP1 +0.95% | TP2 +1.60% | Max 180m)")
+st.sidebar.caption(f"📏 Fee: {OKX_ROUND_TRIP_FEE * 100:.2f}% Round-Trip | TP1 (50-70%) + BE (+0.35%)")
+st.sidebar.caption("🚀 Scalp v2.1: 15m (SL -0.65%..-0.85% | TP1 +0.85%..+1.20% | TP2 +1.35%..+2.00%)")
 st.sidebar.caption("🛡️ Range/Extreme: ADX <= 20.5 + Vol & 1H EMA Guards")
 st.sidebar.caption("🕒 Session Momentum: 07–20 UTC (ADX >= 18.5 + RSI)")
-st.sidebar.caption("🛠️ لإعادة التصفير (Reset): نفّذي `python engine.py --reset` من المحرك.")
 
 trade_margin = st.sidebar.number_input("Display Margin / Trade ($):", min_value=1.0, value=5.0, step=0.5)
 trade_leverage = st.sidebar.slider("Display Leverage (x):", min_value=1, max_value=20, value=5)
@@ -219,6 +230,29 @@ use_date_filter = st.sidebar.checkbox("تفعيل فلتر تاريخ البدا
 eval_start_date = st.sidebar.date_input("تاريخ بداية التقييم:", value=default_eval_start, disabled=not use_date_filter)
 target_sample_size = st.sidebar.number_input("عدد الصفقات المطلوب للحكم:", min_value=5, max_value=100, value=50, step=5)
 active_filter_date = eval_start_date if use_date_filter else None
+
+# ==========================================
+# قسم إعادة التصفير (Reset Arena)
+# ==========================================
+st.sidebar.markdown("---")
+st.sidebar.markdown("### ⚙️ إدارة الحساب (Reset)")
+confirm_reset = st.sidebar.checkbox(f"أكيد عايزة أصفر كل الاستراتيجيات الـ 8 لـ ${start_cap:.2f}")
+
+if st.sidebar.button("🗑️ Reset Arena Now", type="primary", disabled=not confirm_reset):
+    if not JSONBIN_BIN_ID or not JSONBIN_MASTER_FALLBACK:
+        st.sidebar.error("❌ مش لاقي `JSONBIN_API_KEY` (مفتاح الكتابة) في Streamlit Secrets!")
+    else:
+        try:
+            fresh_data = get_default_data(start_cap)
+            url = f"https://api.jsonbin.io/v3/b/{JSONBIN_BIN_ID}"
+            res = requests.put(url, json=fresh_data, headers=_write_headers(), timeout=15)
+            res.raise_for_status()
+            read_cloud_state.clear()
+            fetch_ohlcv_cached.clear()
+            st.sidebar.success(f"✅ تم التصفير بنجاح! كل الاستراتيجيات رجعت ${start_cap:.2f}.")
+            st.rerun()
+        except Exception as e:
+            st.sidebar.error(f"❌ فشل التصفير: {e}")
 
 
 @st.fragment(run_every=30)
