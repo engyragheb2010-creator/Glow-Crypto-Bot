@@ -24,7 +24,7 @@ def now_utc():
 
 
 # ==========================================
-# إعدادات العملات والعمولة وإدارة المخاطر (v2.1)
+# إعدادات العملات والعمولة وإدارة المخاطر (v2.2)
 # ==========================================
 SYMBOLS = [
     'SUI/USDT:USDT',
@@ -167,7 +167,8 @@ def normalize_data(raw_data, default_start_cap=20.0):
                     if 'tp1_pct' not in tr:
                         tr['tp1_pct'] = abs(tr['tp1'] - entry) / max(entry, 1e-9) * 100.0
                     if 'tp1_split' not in tr:
-                        tr['tp1_split'] = 0.70 if strat_key == 'range' else 0.50
+                        sub_s = tr.get('sub_strategy', strat_key)
+                        tr['tp1_split'] = 0.70 if sub_s in ('range', 'supertrend') else (0.65 if sub_s == 'scalp' else 0.50)
                     if 'be_locked' not in tr:
                         tr['be_locked'] = bool(tr.get('tp1_hit', False))
                     if 'sub_strategy' not in tr:
@@ -1023,7 +1024,7 @@ def build_overlap_info(bot_data):
     return per_strat_notes, per_trade_shared, summary_rows
 
 
-def build_strategy_readiness_df(bot_data, start_date=None, target_sample=25, overlap_notes=None, start_cap=20.0, trade_margin=5.0):
+def build_strategy_readiness_df(bot_data, start_date=None, target_sample=50, overlap_notes=None, start_cap=20.0, trade_margin=5.0):
     strat_labels = {
         'breakout':   "⚡ 1. Volatility Breakout",
         'pullback':   "📈 2. Trend Pullback",
@@ -1442,7 +1443,8 @@ def update_strategy_trades(state, strat_type, live_prices, dfs_cache, default_ma
         lev = float(trade.get('leverage', default_lev))
         pos_size = margin * lev
         entry = float(trade['entry'])
-        default_split = 0.70 if strat_type == 'range' else 0.50
+        sub_s = trade.get('sub_strategy', strat_type)
+        default_split = 0.70 if sub_s in ('range', 'supertrend') else (0.65 if sub_s == 'scalp' else 0.50)
         tp1_split = float(trade.get('tp1_split', default_split))
         rem_split = 1.0 - tp1_split
 
@@ -1617,17 +1619,17 @@ def update_strategy_trades(state, strat_type, live_prices, dfs_cache, default_ma
 
 def calc_atr_levels(entry_price, atr_val, side, strat_type='pullback'):
     if strat_type == 'scalp':
-        sl_dist = min(max(atr_val * 1.3, entry_price * 0.0075), entry_price * 0.0110)
-        tp1_dist = min(max(atr_val * 1.8, entry_price * 0.0105), entry_price * 0.0150)
-        tp2_dist = min(max(atr_val * 3.0, entry_price * 0.0170), entry_price * 0.0260)
+        sl_dist = min(max(atr_val * 1.25, entry_price * 0.0070), entry_price * 0.0105)
+        tp1_dist = min(max(atr_val * 1.65, entry_price * 0.0095), entry_price * 0.0140)
+        tp2_dist = min(max(atr_val * 2.60, entry_price * 0.0160), entry_price * 0.0240)
     elif strat_type == 'breakout':
-        sl_dist = min(max(atr_val * 1.8, entry_price * 0.0115), entry_price * 0.020)
-        tp1_dist = min(max(atr_val * 1.85, entry_price * 0.0135), entry_price * 0.022)
-        tp2_dist = min(max(atr_val * 3.2, entry_price * 0.0250), entry_price * 0.042)
+        sl_dist = min(max(atr_val * 1.50, entry_price * 0.0100), entry_price * 0.0135)
+        tp1_dist = min(max(atr_val * 1.75, entry_price * 0.0125), entry_price * 0.0200)
+        tp2_dist = min(max(atr_val * 2.90, entry_price * 0.0230), entry_price * 0.0360)
     elif strat_type == 'supertrend':
-        sl_dist = min(max(atr_val * 1.8, entry_price * 0.0110), entry_price * 0.0220)
-        tp1_dist = min(max(atr_val * 2.0, entry_price * 0.0135), entry_price * 0.0260)
-        tp2_dist = min(max(atr_val * 3.6, entry_price * 0.0280), entry_price * 0.0500)
+        sl_dist = min(max(atr_val * 1.50, entry_price * 0.0095), entry_price * 0.0150)
+        tp1_dist = min(max(atr_val * 1.80, entry_price * 0.0120), entry_price * 0.0200)
+        tp2_dist = min(max(atr_val * 2.80, entry_price * 0.0220), entry_price * 0.0380)
     elif strat_type == 'extreme':
         sl_dist = min(max(atr_val * 1.4, entry_price * 0.0075), entry_price * 0.0150)
         tp1_dist = min(max(atr_val * 1.55, entry_price * 0.0110), entry_price * 0.0180)
@@ -1787,7 +1789,7 @@ def scan_strategy(state, strat_type, dfs_cache, live_prices, btc_regime, margin,
                         tp2 = eff_floor
 
             now_str = now_cairo().strftime('%Y-%m-%d %I:%M:%S %p')
-            tp1_split = 0.50
+            tp1_split = 0.70 if level_strat in ('range', 'supertrend') else (0.65 if level_strat == 'scalp' else 0.50)
 
             state['active_trades'][best['sym']] = {
                 'entry': exact_entry,
