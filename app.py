@@ -113,7 +113,12 @@ def render_arena_tab(state, strat_key, live_prices, radar_rows, default_margin, 
         sl = float(trade['sl'])
         tp1_done = trade.get('tp1_hit', False)
         tp1_usd = float(trade.get('tp1_pnl_usd', 0.0))
-        tp1_split = float(trade.get('tp1_split', 0.70 if strat_key == 'range' else 0.50))
+        tp1_split = float(
+            trade.get(
+                'tp1_split',
+                0.70 if strat_key in ('range', 'supertrend') else (0.65 if strat_key == 'scalp' else 0.50),
+            )
+        )
         rem_split = 1.0 - tp1_split
         split_pct_label = int(tp1_split * 100)
 
@@ -192,8 +197,8 @@ if st.sidebar.button("🔄 Refresh Cloud Data Now"):
     fetch_ohlcv_cached.clear()
     st.rerun()
 
-st.sidebar.caption(f"📏 Fee: {OKX_ROUND_TRIP_FEE * 100:.2f}% Round-Trip | TP1 (50%) + BE (+0.20%) + TP2 (50%)")
-st.sidebar.caption("🚀 Scalp v2.1: 15m (SL -0.75% | TP1 +1.05% | TP2 +1.70% | Max 180m)")
+st.sidebar.caption(f"📏 Fee: {OKX_ROUND_TRIP_FEE * 100:.2f}% Round-Trip | TP1 (50-70%) + BE (+0.20%)")
+st.sidebar.caption("🚀 Scalp v2.1: 15m (SL -0.70% | TP1 +0.95% | TP2 +1.60% | Max 180m)")
 st.sidebar.caption("🛡️ Range/Extreme: ADX <= 20.5 + Vol & 1H EMA Guards")
 st.sidebar.caption("🕒 Session Momentum: 07–20 UTC (ADX >= 18.5 + RSI)")
 st.sidebar.caption("🛠️ لإعادة التصفير (Reset): نفّذي `python engine.py --reset` من المحرك.")
@@ -212,7 +217,7 @@ st.sidebar.markdown("### 📅 فلتر تقييم المقارنة")
 default_eval_start = get_earliest_trade_date(bot_data)
 use_date_filter = st.sidebar.checkbox("تفعيل فلتر تاريخ البداية (فصل القديم)", value=False)
 eval_start_date = st.sidebar.date_input("تاريخ بداية التقييم:", value=default_eval_start, disabled=not use_date_filter)
-target_sample_size = st.sidebar.number_input("عدد الصفقات المطلوب للحكم:", min_value=5, max_value=100, value=25, step=5)
+target_sample_size = st.sidebar.number_input("عدد الصفقات المطلوب للحكم:", min_value=5, max_value=100, value=50, step=5)
 active_filter_date = eval_start_date if use_date_filter else None
 
 
@@ -262,7 +267,7 @@ def live_arena_viewer():
     btc_badge = "🟢 BULLISH" if btc_regime == "BULLISH" else ("🔴 BEARISH" if btc_regime == "BEARISH" else "🟡 NEUTRAL")
     st.info(
         f"🛡️ **BTC Futures Guard (1H):** BTC is **{btc_badge}** (${btc_price:,.1f}) "
-        f"— 8 Paper Strategies v2.1 | Fee: **{OKX_ROUND_TRIP_FEE * 100:.2f}%** | TP1/TP2: **50%/50%**."
+        f"— 8 Paper Strategies v2.1 | Fee: **{OKX_ROUND_TRIP_FEE * 100:.2f}%** | TP1: **50-70%**."
     )
 
     radars = {}
