@@ -24,7 +24,7 @@ def now_utc():
 
 
 # ==========================================
-# إعدادات العملات والعمولة وإدارة المخاطر (v2.2)
+# إعدادات العملات والعمولة وإدارة المخاطر (v2.1)
 # ==========================================
 SYMBOLS = [
     'SUI/USDT:USDT',
@@ -167,8 +167,7 @@ def normalize_data(raw_data, default_start_cap=20.0):
                     if 'tp1_pct' not in tr:
                         tr['tp1_pct'] = abs(tr['tp1'] - entry) / max(entry, 1e-9) * 100.0
                     if 'tp1_split' not in tr:
-                        sub_s = tr.get('sub_strategy', strat_key)
-                        tr['tp1_split'] = 0.70 if sub_s in ('range', 'supertrend') else (0.65 if sub_s == 'scalp' else 0.50)
+                        tr['tp1_split'] = 0.70 if strat_key in ('range', 'supertrend') else (0.65 if strat_key == 'scalp' else 0.50)
                     if 'be_locked' not in tr:
                         tr['be_locked'] = bool(tr.get('tp1_hit', False))
                     if 'sub_strategy' not in tr:
@@ -1443,8 +1442,7 @@ def update_strategy_trades(state, strat_type, live_prices, dfs_cache, default_ma
         lev = float(trade.get('leverage', default_lev))
         pos_size = margin * lev
         entry = float(trade['entry'])
-        sub_s = trade.get('sub_strategy', strat_type)
-        default_split = 0.70 if sub_s in ('range', 'supertrend') else (0.65 if sub_s == 'scalp' else 0.50)
+        default_split = 0.70 if strat_type in ('range', 'supertrend') else (0.65 if strat_type == 'scalp' else 0.50)
         tp1_split = float(trade.get('tp1_split', default_split))
         rem_split = 1.0 - tp1_split
 
