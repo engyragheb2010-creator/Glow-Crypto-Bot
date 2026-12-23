@@ -601,8 +601,8 @@ def evaluate_scalp_signal(df_15m, df_1h, btc_regime):
     h1_ema50 = float(df_1h['EMA50'].iloc[-2])
     h1_adx = float(df_1h['ADX'].iloc[-2]) if 'ADX' in df_1h.columns else 20.0
 
-    if h1_adx < 18.0:
-        return 'NONE', 0.0, f"😴 Choppy 1H (ADX {h1_adx:.1f} < 18) — Scalp 15m Paused"
+    if h1_adx < 21.0:
+        return 'NONE', 0.0, f"😴 Choppy 1H (ADX {h1_adx:.1f} < 21) — Scalp 15m Paused"
 
     c = float(df_15m['close'].iloc[-2])
     o = float(df_15m['open'].iloc[-2])
@@ -626,8 +626,8 @@ def evaluate_scalp_signal(df_15m, df_1h, btc_regime):
     candle_range = max(h - l, 1e-9)
     body_ratio = abs(c - o) / candle_range
 
-    if vol_ratio < 0.85:
-        return 'NONE', 0.0, f"😴 Low 15m Vol ({vol_ratio:.1f}x < 0.85x)"
+    if vol_ratio < 1.15:
+        return 'NONE', 0.0, f"😴 Low 15m Vol ({vol_ratio:.1f}x < 1.15x)"
 
     support_zone = max(ema21, vwap) if abs(ema21 - vwap) / max(c, 1e-9) < 0.010 else ema21
     resist_zone = min(ema21, vwap) if abs(ema21 - vwap) / max(c, 1e-9) < 0.010 else ema21
@@ -702,8 +702,8 @@ def evaluate_supertrend_signal(df_15m, df_1h, btc_regime):
         return 'NONE', 0.0, "⏳ Loading 200-Bar Data"
 
     h1_adx = float(df_1h['ADX'].iloc[-2]) if 'ADX' in df_1h.columns else 20.0
-    if h1_adx < 17.0:
-        return 'NONE', 0.0, f"😴 Sideways Chop (1H ADX {h1_adx:.1f} < 17) — ST Paused"
+    if h1_adx < 21.0:
+        return 'NONE', 0.0, f"😴 Sideways Chop (1H ADX {h1_adx:.1f} < 21) — ST Paused"
 
     c = float(df_15m['close'].iloc[-2])
     o = float(df_15m['open'].iloc[-2])
@@ -718,7 +718,7 @@ def evaluate_supertrend_signal(df_15m, df_1h, btc_regime):
     vol_ratio = (vol / vol_avg) if vol_avg > 0 else 1.0
     body_ratio = abs(c - o) / max(h - l, 1e-9)
 
-    if vol_ratio < 0.85 or body_ratio < 0.30:
+    if vol_ratio < 1.15 or body_ratio < 0.40:
         return 'NONE', 0.0, f"👀 ST Watching — Weak Flip Momentum (Vol {vol_ratio:.1f}x)"
 
     dist_pct = abs(c - ema200) / max(ema200, 1e-9) * 100.0
@@ -1307,7 +1307,7 @@ def evaluate_trade_excursions(trade, df_watch, live_price, max_ts_ms=None, tf_se
     tp1 = float(trade.get('tp1', entry * (1.011 if side == 'BUY' else 0.989)))
     tp2 = float(trade.get('tp2', trade.get('tp', entry * (1.022 if side == 'BUY' else 0.978))))
     sim_sl = float(trade['sl'])
-    be_price = entry * 1.0020 if side == 'BUY' else entry * 0.9980
+    be_price = entry * 1.0035 if side == 'BUY' else entry * 0.9965
 
     open_ts_ms = float(trade.get('open_timestamp', 0.0) or 0.0) * 1000.0
     sim_sl_upd_ms = float(trade.get('sl_updated_timestamp', open_ts_ms / 1000.0) or 0.0) * 1000.0
@@ -1491,7 +1491,7 @@ def update_strategy_trades(state, strat_type, live_prices, dfs_cache, default_ma
             trade['tp1_pnl_usd'] = tp1_net
             trade['tp1_pct'] = tp1_move_pct * 100.0
             trade['be_locked'] = True
-            trade['sl'] = entry * 1.0020 if side == 'BUY' else entry * 0.9980
+            trade['sl'] = entry * 1.0035 if side == 'BUY' else entry * 0.9965
             trade['sl_updated_timestamp'] = tp1_sl_upd_sec if tp1_sl_upd_sec is not None else time.time()
             logger.info(f"TP1 HIT ({strat_type}) | {sym} | {side} | Secured=${tp1_net:+.2f} | New BE SL=${trade['sl']:.4f}")
             changed = True
@@ -1511,7 +1511,7 @@ def update_strategy_trades(state, strat_type, live_prices, dfs_cache, default_ma
             raw_gain = ((lp - entry) / entry) if side == 'BUY' else ((entry - lp) / entry)
             if raw_gain >= 0.0055:
                 trade['be_locked'] = True
-                trade['sl'] = entry * 1.0020 if side == 'BUY' else entry * 0.9980
+                trade['sl'] = entry * 1.0035 if side == 'BUY' else entry * 0.9965
                 trade['sl_updated_timestamp'] = time.time()
                 logger.info(f"TIME BE LOCKED ({strat_type}) | {sym} | {side} | New BE SL=${trade['sl']:.4f}")
                 changed = True
@@ -1617,17 +1617,20 @@ def update_strategy_trades(state, strat_type, live_prices, dfs_cache, default_ma
 
 def calc_atr_levels(entry_price, atr_val, side, strat_type='pullback'):
     if strat_type == 'scalp':
-        sl_dist = min(max(atr_val * 1.25, entry_price * 0.0070), entry_price * 0.0105)
-        tp1_dist = min(max(atr_val * 1.65, entry_price * 0.0095), entry_price * 0.0140)
-        tp2_dist = min(max(atr_val * 2.60, entry_price * 0.0160), entry_price * 0.0240)
+        # سقف خسارة أضيق وأهداف أسرع تتخطى العمولة (0.15%) بوضوح
+        sl_dist = min(max(atr_val * 1.15, entry_price * 0.0065), entry_price * 0.0085)
+        tp1_dist = min(max(atr_val * 1.40, entry_price * 0.0085), entry_price * 0.0120)
+        tp2_dist = min(max(atr_val * 2.20, entry_price * 0.0135), entry_price * 0.0200)
     elif strat_type == 'breakout':
-        sl_dist = min(max(atr_val * 1.50, entry_price * 0.0100), entry_price * 0.0135)
-        tp1_dist = min(max(atr_val * 1.75, entry_price * 0.0125), entry_price * 0.0200)
-        tp2_dist = min(max(atr_val * 2.90, entry_price * 0.0230), entry_price * 0.0360)
+        # سقف Stop Loss صارم عند 1.00% وتقريب TP2 عشان نسبة R:R تتظبط
+        sl_dist = min(max(atr_val * 1.35, entry_price * 0.0080), entry_price * 0.0100)
+        tp1_dist = min(max(atr_val * 1.65, entry_price * 0.0115), entry_price * 0.0170)
+        tp2_dist = min(max(atr_val * 2.40, entry_price * 0.0190), entry_price * 0.0280)
     elif strat_type == 'supertrend':
-        sl_dist = min(max(atr_val * 1.50, entry_price * 0.0095), entry_price * 0.0150)
-        tp1_dist = min(max(atr_val * 1.80, entry_price * 0.0120), entry_price * 0.0200)
-        tp2_dist = min(max(atr_val * 2.80, entry_price * 0.0220), entry_price * 0.0380)
+        # تضييق SL لـ 1.00% وتقريب TP2 من 3.8% لـ 2.6% عشان صفقات أكتر تضرب TP2
+        sl_dist = min(max(atr_val * 1.30, entry_price * 0.0080), entry_price * 0.0100)
+        tp1_dist = min(max(atr_val * 1.60, entry_price * 0.0115), entry_price * 0.0165)
+        tp2_dist = min(max(atr_val * 2.30, entry_price * 0.0185), entry_price * 0.0260)
     elif strat_type == 'extreme':
         sl_dist = min(max(atr_val * 1.4, entry_price * 0.0075), entry_price * 0.0150)
         tp1_dist = min(max(atr_val * 1.55, entry_price * 0.0110), entry_price * 0.0180)
