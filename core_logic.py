@@ -705,46 +705,59 @@ def evaluate_supertrend_signal(df_15m, df_1h, btc_regime):
     if h1_adx < 21.0:
         return 'NONE', 0.0, f"😴 Sideways Chop (1H ADX {h1_adx:.1f} < 21) — ST Paused"
 
+    h1_close = float(df_1h['close'].iloc[-2])
+    h1_ema20 = float(df_1h['EMA20'].iloc[-2])
+    h1_ema50 = float(df_1h['EMA50'].iloc[-2])
+    h1_bull = (h1_close > h1_ema50) and (h1_ema20 > h1_ema50)
+    h1_bear = (h1_close < h1_ema50) and (h1_ema20 < h1_ema50)
+
     c = float(df_15m['close'].iloc[-2])
     o = float(df_15m['open'].iloc[-2])
     h = float(df_15m['high'].iloc[-2])
     l = float(df_15m['low'].iloc[-2])
     ema200 = float(df_15m['EMA200'].iloc[-2])
     st_now = int(df_15m['ST_DIR'].iloc[-2])
-    recent_dirs = df_15m['ST_DIR'].iloc[-4:-2].values
+    st_prev = int(df_15m['ST_DIR'].iloc[-3])  # Flip في الشمعة الحالية المغلقة فقط (منع الدخول المتأخر)
     rsi = float(df_15m['RSI'].iloc[-2])
     vol = float(df_15m['volume'].iloc[-2])
     vol_avg = float(df_15m['VOL_SMA20'].iloc[-2])
     vol_ratio = (vol / vol_avg) if vol_avg > 0 else 1.0
     body_ratio = abs(c - o) / max(h - l, 1e-9)
 
-    if vol_ratio < 1.15 or body_ratio < 0.40:
+    if vol_ratio < 1.20 or body_ratio < 0.45:
         return 'NONE', 0.0, f"👀 ST Watching — Weak Flip Momentum (Vol {vol_ratio:.1f}x)"
 
     dist_pct = abs(c - ema200) / max(ema200, 1e-9) * 100.0
-    proximity_bonus = max(0.0, 2.0 - dist_pct)
+    if dist_pct > 2.2:
+        return 'NONE', 0.0, f"🚫 ST Extended ({dist_pct:.1f}% from EMA200) — Avoid Chasing"
 
-    if st_now == 1 and (-1 in recent_dirs):
+    proximity_bonus = max(0.0, 2.2 - dist_pct)
+
+    if st_now == 1 and st_prev == -1:
         if c <= ema200:
             return 'NONE', 0.0, f"🛡️ ST Flip Blocked: Below EMA200 (${ema200:.4f})"
+        if not h1_bull:
+            return 'NONE', 0.0, "🛡️ ST LONG Blocked: Weak 1H Trend"
         if btc_regime == 'BEARISH':
             return 'NONE', 0.0, "🛡️ ST LONG Blocked: BTC Bearish"
-        if c > o and 45 <= rsi <= 75:
+        if c > o and 48 <= rsi <= 68:
             score = vol_ratio + proximity_bonus
-            return 'BUY', score, f"🌊 Supertrend BUY (> EMA200 | ADX {h1_adx:.0f})"
+            return 'BUY', score, f"🌊 Supertrend BUY (Fresh Flip | ADX {h1_adx:.0f})"
 
-    if st_now == -1 and (1 in recent_dirs):
+    if st_now == -1 and st_prev == 1:
         if c >= ema200:
             return 'NONE', 0.0, f"🛡️ ST Flip Blocked: Above EMA200 (${ema200:.4f})"
+        if not h1_bear:
+            return 'NONE', 0.0, "🛡️ ST SHORT Blocked: Weak 1H Trend"
         if btc_regime == 'BULLISH':
             return 'NONE', 0.0, "🛡️ ST SHORT Blocked: BTC Bullish"
-        if c < o and 25 <= rsi <= 55:
+        if c < o and 32 <= rsi <= 52:
             score = vol_ratio + proximity_bonus
-            return 'SELL', score, f"🌊 Supertrend SELL (< EMA200 | ADX {h1_adx:.0f})"
+            return 'SELL', score, f"🌊 Supertrend SELL (Fresh Flip | ADX {h1_adx:.0f})"
 
     trend_lbl = "Bullish 🟢" if st_now == 1 else "Bearish 🔴"
     ema_pos = "> EMA200" if c > ema200 else "< EMA200"
-    return 'NONE', 0.0, f"👀 ST {trend_lbl} ({ema_pos}) — Waiting Flip"
+    return 'NONE', 0.0, f"👀 ST {trend_lbl} ({ema_pos}) — Waiting Fresh Flip"
 
 
 def evaluate_session_momentum_signal(df_15m, df_1h, btc_regime):
@@ -1627,10 +1640,10 @@ def calc_atr_levels(entry_price, atr_val, side, strat_type='pullback'):
         tp1_dist = min(max(atr_val * 1.65, entry_price * 0.0115), entry_price * 0.0170)
         tp2_dist = min(max(atr_val * 2.40, entry_price * 0.0190), entry_price * 0.0280)
     elif strat_type == 'supertrend':
-        # تضييق SL لـ 1.00% وتقريب TP2 من 3.8% لـ 2.6% عشان صفقات أكتر تضرب TP2
-        sl_dist = min(max(atr_val * 1.30, entry_price * 0.0080), entry_price * 0.0100)
-        tp1_dist = min(max(atr_val * 1.60, entry_price * 0.0115), entry_price * 0.0165)
-        tp2_dist = min(max(atr_val * 2.30, entry_price * 0.0185), entry_price * 0.0260)
+        # توسيع SL قليلًا (1.10% - 1.35%) ليتحمل التصحيح الطبيعي بعد الـ Flip
+        sl_dist = min(max(atr_val * 1.60, entry_price * 0.0110), entry_price * 0.0135)
+        tp1_dist = min(max(atr_val * 1.75, entry_price * 0.0125), entry_price * 0.0180)
+        tp2_dist = min(max(atr_val * 2.60, entry_price * 0.0200), entry_price * 0.0280)
     elif strat_type == 'extreme':
         sl_dist = min(max(atr_val * 1.4, entry_price * 0.0075), entry_price * 0.0150)
         tp1_dist = min(max(atr_val * 1.55, entry_price * 0.0110), entry_price * 0.0180)
