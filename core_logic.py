@@ -172,6 +172,8 @@ def normalize_data(raw_data, default_start_cap=20.0):
                         tr['be_locked'] = bool(tr.get('tp1_hit', False))
                     if 'sub_strategy' not in tr:
                         tr['sub_strategy'] = strat_key
+                    if 'entry_btc_regime' not in tr:
+                        tr['entry_btc_regime'] = 'N/A'
             res[strat_key] = st_obj
         else:
             res[strat_key] = get_default_strategy_state(default_start_cap)
@@ -1440,7 +1442,7 @@ def evaluate_smart_time_exit(trade, strat_type, live_price, df_watch, elapsed_se
     return True, False, f"{base_mins}m Base Max", base_sec
 
 
-def update_strategy_trades(state, strat_type, live_prices, dfs_cache, default_margin, default_lev):
+def update_strategy_trades(state, strat_type, live_prices, dfs_cache, default_margin, default_lev, btc_regime='NEUTRAL'):
     changed = False
 
     for sym, trade in list(state['active_trades'].items()):
@@ -1470,6 +1472,7 @@ def update_strategy_trades(state, strat_type, live_prices, dfs_cache, default_ma
                 'close_price': trade.get('fixed_close_price', entry),
                 'net_pnl_usd': trade.get('fixed_net_usd', 0.0),
                 'final_pnl': trade.get('fixed_roi_pct', 0.0),
+                'entry_btc_regime': trade.get('entry_btc_regime', 'N/A'),
                 'open_time': trade.get('open_time', 'N/A'),
                 'close_time': close_time_str,
                 'close_timestamp': time.time(),
@@ -1533,7 +1536,12 @@ def update_strategy_trades(state, strat_type, live_prices, dfs_cache, default_ma
             trade, strat_type, live_price, df_watch, elapsed_sec
         )
 
-        if tp2_reached or sl_hit or time_expired:
+        # --- BTC Regime Flip Exit ---
+        btc_flip_exit = False
+        if (side == 'BUY' and btc_regime == 'BEARISH') or (side == 'SELL' and btc_regime == 'BULLISH'):
+            btc_flip_exit = True
+
+        if tp2_reached or sl_hit or time_expired or btc_flip_exit:
             close_ts_now = time.time()
             close_time_str = now_cairo().strftime('%Y-%m-%d %I:%M:%S %p')
             duration_str = format_duration(elapsed_sec)
@@ -1576,6 +1584,23 @@ def update_strategy_trades(state, strat_type, live_prices, dfs_cache, default_ma
                     else:
                         close_reason = f"🛑 Stop Loss Hit ({signed_move*100:.2f}%)"
                         cooldown_mins = 30 if is_fast_cd else (60 if strat_type == 'scalp' else 90)
+            elif btc_flip_exit:
+                if live_price is not None:
+                    close_p = float(live_price)
+                elif df_watch is not None and len(df_watch) >= 2:
+                    close_p = float(df_watch['close'].iloc[-2])
+                else:
+                    close_p = entry
+                signed_move = ((close_p - entry) / entry) if side == 'BUY' else ((entry - close_p) / entry)
+                if tp1_done:
+                    rem_pos = pos_size * rem_split
+                    rem_net = (rem_pos * signed_move) - (rem_pos * OKX_ROUND_TRIP_FEE)
+                    total_net = tp1_usd + rem_net
+                    close_reason = f"🎯 TP1 Secured + 🔄 BTC Flip Exit ({btc_regime})"
+                else:
+                    total_net = (pos_size * signed_move) - (pos_size * OKX_ROUND_TRIP_FEE)
+                    close_reason = f"🔄 BTC Flip Exit ({btc_regime} | {signed_move*100:+.2f}%)"
+                cooldown_mins = 15 if is_fast_cd else (30 if strat_type == 'scalp' else 45)
             else:
                 deadline_tag = ""
                 close_p = None
@@ -1615,6 +1640,7 @@ def update_strategy_trades(state, strat_type, live_prices, dfs_cache, default_ma
                 'close_price': close_p,
                 'net_pnl_usd': total_net,
                 'final_pnl': roi_pct,
+                'entry_btc_regime': trade.get('entry_btc_regime', 'N/A'),
                 'open_time': trade.get('open_time', 'N/A'),
                 'close_time': close_time_str,
                 'close_timestamp': close_ts_now,
@@ -1814,6 +1840,7 @@ def scan_strategy(state, strat_type, dfs_cache, live_prices, btc_regime, margin,
                 'mode': best['mode'],
                 'sub_strategy': level_strat,
                 'side': best['side'],
+                'entry_btc_regime': btc_regime,
                 'open_time': now_str,
                 'open_timestamp': time.time(),
                 'tp1_hit': False,
@@ -1827,7 +1854,7 @@ def scan_strategy(state, strat_type, dfs_cache, live_prices, btc_regime, margin,
             }
             logger.info(
                 f"OPENED ({strat_type}/{level_strat}) | {best['sym']} | {best['side']} | "
-                f"Entry=${exact_entry:.4f} | TP1=${tp1:.4f} | TP2=${tp2:.4f} | SL=${sl:.4f}"
+                f"BTC={btc_regime} | Entry=${exact_entry:.4f} | TP1=${tp1:.4f} | TP2=${tp2:.4f} | SL=${sl:.4f}"
             )
             opened_now += 1
             changed = True
