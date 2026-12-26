@@ -169,7 +169,9 @@ def run_cycle(exchange, state):
 
     any_changed = False
     for k in ACTIVE_STRATEGIES:
-        c_upd = update_strategy_trades(state[k], k, live_prices, dfs_cache, TRADE_MARGIN, TRADE_LEVERAGE)
+        c_upd = update_strategy_trades(
+            state[k], k, live_prices, dfs_cache, TRADE_MARGIN, TRADE_LEVERAGE, btc_regime=btc_regime
+        )
         _, c_scn = scan_strategy(
             state[k], k, dfs_cache, live_prices, btc_regime,
             TRADE_MARGIN, TRADE_LEVERAGE, exchange=exchange, open_new_trades=True,
