@@ -673,7 +673,7 @@ def evaluate_smart_regime_signal(df_15m, df_1h, btc_regime):
         or ((h1_close < h1_ema50 * 0.990) and (h1_ema20 < h1_ema50) and (ema_gap > 0.014))
     )
 
-    if h1_adx > 20.5 or strong_h1_trend:
+    if btc_regime != 'NEUTRAL' and (h1_adx > 20.5 or strong_h1_trend):
         if recent_min_width <= 0.045:
             sig, score, status = evaluate_breakout_signal(df_15m, df_1h, btc_regime)
             if sig in ['BUY', 'SELL']:
@@ -1698,6 +1698,7 @@ def scan_strategy(state, strat_type, dfs_cache, live_prices, btc_regime, margin,
     now_epoch = time.time()
     changed = False
     active_open = len(state['active_trades'])
+    NEUTRAL_ALLOWED = {'range', 'extreme', 'smart'}
 
     for sym in SYMBOLS:
         df_15m = dfs_cache.get((sym, '15m'))
@@ -1748,6 +1749,8 @@ def scan_strategy(state, strat_type, dfs_cache, live_prices, btc_regime, margin,
         elif sym in state['cooldowns'] and now_epoch < state['cooldowns'][sym]:
             rem = int((state['cooldowns'][sym] - now_epoch) // 60)
             status = f"🛌 Resting ({rem}m left)"
+        elif btc_regime == 'NEUTRAL' and strat_type not in NEUTRAL_ALLOWED:
+            status = "⏸️ BTC Neutral — Paused (Range/Extreme Only)"
         elif active_open >= MAX_CONCURRENT_TRADES and sig in ['BUY', 'SELL']:
             status = f"⏸️ Max {MAX_CONCURRENT_TRADES} Trades Active ({raw_status})"
         else:
@@ -1762,6 +1765,8 @@ def scan_strategy(state, strat_type, dfs_cache, live_prices, btc_regime, margin,
         })
 
         if not open_new_trades:
+            continue
+        if btc_regime == 'NEUTRAL' and strat_type not in NEUTRAL_ALLOWED:
             continue
         if sym in state['active_trades']:
             continue
