@@ -128,7 +128,9 @@ def render_arena_tab(state, strat_key, live_prices, radar_rows, default_margin, 
         tp1_split = float(
             trade.get(
                 'tp1_split',
-                0.70 if strat_key in ('range', 'supertrend') else (0.65 if strat_key == 'scalp' else 0.50),
+                0.75 if strat_key == 'scalp'
+                else (0.70 if strat_key in ('range', 'supertrend')
+                else (0.60 if strat_key == 'session' else 0.50)),
             )
         )
         rem_split = 1.0 - tp1_split
@@ -209,10 +211,10 @@ if st.sidebar.button("🔄 Refresh Cloud Data Now"):
     fetch_ohlcv_cached.clear()
     st.rerun()
 
-st.sidebar.caption(f"📏 Fee: {OKX_ROUND_TRIP_FEE * 100:.2f}% Round-Trip | TP1 (50-70%) + BE (+0.35%)")
-st.sidebar.caption("🚀 Scalp v2.1: 15m (SL -0.65%..-0.85% | TP1 +0.85%..+1.20% | TP2 +1.35%..+2.00%)")
+st.sidebar.caption(f"📏 Fee: {OKX_ROUND_TRIP_FEE * 100:.2f}% Round-Trip | TP1 (50-75%) + BE (+0.35%)")
+st.sidebar.caption("🚀 Scalp v2.1: 15m (SL -0.55%..-0.70% | TP1 +0.60%..+0.90% | TP2 +1.10%..+1.60% | Split 75%)")
 st.sidebar.caption("🛡️ Range/Extreme: ADX <= 20.5 + Vol & 1H EMA Guards")
-st.sidebar.caption("🕒 Session Momentum: 07–20 UTC (ADX >= 18.5 + RSI)")
+st.sidebar.caption("🕒 Session Momentum: 07–20 UTC (ADX >= 21.0 + Vol 1.45x + 1H EMA | Split 60%)")
 
 trade_margin = st.sidebar.number_input("Display Margin / Trade ($):", min_value=1.0, value=5.0, step=0.5)
 trade_leverage = st.sidebar.slider("Display Leverage (x):", min_value=1, max_value=20, value=5)
@@ -301,7 +303,7 @@ def live_arena_viewer():
     btc_badge = "🟢 BULLISH" if btc_regime == "BULLISH" else ("🔴 BEARISH" if btc_regime == "BEARISH" else "🟡 NEUTRAL")
     st.info(
         f"🛡️ **BTC Futures Guard (1H):** BTC is **{btc_badge}** (${btc_price:,.1f}) "
-        f"— 8 Paper Strategies v2.1 | Fee: **{OKX_ROUND_TRIP_FEE * 100:.2f}%** | TP1: **50-70%**."
+        f"— 8 Paper Strategies v2.1 | Fee: **{OKX_ROUND_TRIP_FEE * 100:.2f}%** | TP1: **50-75%**."
     )
 
     radars = {}
