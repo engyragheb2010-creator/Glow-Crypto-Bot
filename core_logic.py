@@ -59,7 +59,7 @@ OKX_ROUND_TRIP_FEE = 0.0015  # 0.15% عمولة دخول وخروج متحفظة
 MAX_CONCURRENT_TRADES = 2    # حد أقصى صفقتين مفتوحتين لكل استراتيجية
 
 STRATEGY_TIME_RULES = {
-    'scalp':      {'tf_sec': 900, 'base_candles': 8,  'grace_candles': 4},  # 120m + 60m = 180m (15m)
+    'scalp':      {'tf_sec': 900, 'base_candles': 10, 'grace_candles': 4},  # 150m + 60m = 210m (15m)
     'breakout':   {'tf_sec': 900, 'base_candles': 24, 'grace_candles': 8},  # 6h + 2h
     'pullback':   {'tf_sec': 900, 'base_candles': 24, 'grace_candles': 8},  # 6h + 2h
     'range':      {'tf_sec': 900, 'base_candles': 24, 'grace_candles': 8},  # 6h + 2h
@@ -167,7 +167,11 @@ def normalize_data(raw_data, default_start_cap=20.0):
                     if 'tp1_pct' not in tr:
                         tr['tp1_pct'] = abs(tr['tp1'] - entry) / max(entry, 1e-9) * 100.0
                     if 'tp1_split' not in tr:
-                        tr['tp1_split'] = 0.70 if strat_key in ('range', 'supertrend') else (0.65 if strat_key == 'scalp' else 0.50)
+                        tr['tp1_split'] = (
+                            0.75 if strat_key == 'scalp'
+                            else (0.70 if strat_key in ('range', 'supertrend')
+                            else (0.60 if strat_key == 'session' else 0.50))
+                        )
                     if 'be_locked' not in tr:
                         tr['be_locked'] = bool(tr.get('tp1_hit', False))
                     if 'sub_strategy' not in tr:
@@ -771,8 +775,8 @@ def evaluate_session_momentum_signal(df_15m, df_1h, btc_regime):
         return 'NONE', 0.0, f"🌙 Off-Session ({utc_hour:02d}:00 UTC) — Waiting EU/US Open"
 
     h1_adx = float(df_1h['ADX'].iloc[-2]) if 'ADX' in df_1h.columns else 20.0
-    if h1_adx < 18.5:
-        return 'NONE', 0.0, f"😴 Weak 1H Trend (ADX {h1_adx:.1f} < 18.5) — Session Paused"
+    if h1_adx < 21.0:
+        return 'NONE', 0.0, f"😴 Weak 1H Trend (ADX {h1_adx:.1f} < 21.0) — Session Paused"
 
     c = float(df_15m['close'].iloc[-2])
     o = float(df_15m['open'].iloc[-2])
@@ -793,27 +797,27 @@ def evaluate_session_momentum_signal(df_15m, df_1h, btc_regime):
     h1_ema20 = float(df_1h['EMA20'].iloc[-2])
     h1_ema50 = float(df_1h['EMA50'].iloc[-2])
 
-    if vol_ratio < 1.30:
-        return 'NONE', 0.0, f"🕒 Active Session — Low Vol ({vol_ratio:.1f}x < 1.30x)"
+    if vol_ratio < 1.45:
+        return 'NONE', 0.0, f"🕒 Active Session — Low Vol ({vol_ratio:.1f}x < 1.45x)"
 
-    if c > recent_high and c > o and body_ratio >= 0.48:
-        if not (50 <= rsi <= 76):
+    if c > recent_high and c > o and body_ratio >= 0.52:
+        if not (50 <= rsi <= 74):
             return 'NONE', 0.0, f"📊 Session LONG RSI Out ({rsi:.1f})"
-        if not (h1_close > h1_ema20 and h1_close > h1_ema50):
-            return 'NONE', 0.0, "🛡️ Session LONG Blocked: Weak 1H"
+        if not (h1_close > h1_ema20 and h1_close > h1_ema50 and h1_ema20 > h1_ema50):
+            return 'NONE', 0.0, "🛡️ Session LONG Blocked: Weak 1H Alignment"
         if btc_regime == 'BEARISH':
             return 'NONE', 0.0, "🛡️ Session LONG Blocked: BTC Bearish"
-        score = vol_ratio + body_ratio
+        score = vol_ratio + body_ratio + (h1_adx / 25.0)
         return 'BUY', score, f"🕒 Session Breakout BUY (Vol {vol_ratio:.1f}x | ADX {h1_adx:.0f})"
 
-    if c < recent_low and c < o and body_ratio >= 0.48:
-        if not (24 <= rsi <= 50):
+    if c < recent_low and c < o and body_ratio >= 0.52:
+        if not (26 <= rsi <= 50):
             return 'NONE', 0.0, f"📊 Session SHORT RSI Out ({rsi:.1f})"
-        if not (h1_close < h1_ema20 and h1_close < h1_ema50):
-            return 'NONE', 0.0, "🛡️ Session SHORT Blocked: Weak 1H"
+        if not (h1_close < h1_ema20 and h1_close < h1_ema50 and h1_ema20 < h1_ema50):
+            return 'NONE', 0.0, "🛡️ Session SHORT Blocked: Weak 1H Alignment"
         if btc_regime == 'BULLISH':
             return 'NONE', 0.0, "🛡️ Session SHORT Blocked: BTC Bullish"
-        score = vol_ratio + body_ratio
+        score = vol_ratio + body_ratio + (h1_adx / 25.0)
         return 'SELL', score, f"🕒 Session Breakout SELL (Vol {vol_ratio:.1f}x | ADX {h1_adx:.0f})"
 
     return 'NONE', 0.0, f"👀 Session Active — Watching Range (${recent_low:.4f}–${recent_high:.4f})"
@@ -1457,7 +1461,11 @@ def update_strategy_trades(state, strat_type, live_prices, dfs_cache, default_ma
         lev = float(trade.get('leverage', default_lev))
         pos_size = margin * lev
         entry = float(trade['entry'])
-        default_split = 0.70 if strat_type in ('range', 'supertrend') else (0.65 if strat_type == 'scalp' else 0.50)
+        default_split = (
+            0.75 if strat_type == 'scalp'
+            else (0.70 if strat_type in ('range', 'supertrend')
+            else (0.60 if strat_type == 'session' else 0.50))
+        )
         tp1_split = float(trade.get('tp1_split', default_split))
         rem_split = 1.0 - tp1_split
 
@@ -1656,10 +1664,10 @@ def update_strategy_trades(state, strat_type, live_prices, dfs_cache, default_ma
 
 def calc_atr_levels(entry_price, atr_val, side, strat_type='pullback'):
     if strat_type == 'scalp':
-        # سقف خسارة أضيق وأهداف أسرع تتخطى العمولة (0.15%) بوضوح
-        sl_dist = min(max(atr_val * 1.15, entry_price * 0.0065), entry_price * 0.0085)
-        tp1_dist = min(max(atr_val * 1.40, entry_price * 0.0085), entry_price * 0.0120)
-        tp2_dist = min(max(atr_val * 2.20, entry_price * 0.0135), entry_price * 0.0200)
+        # أهداف أسرع لإغلاق الربح قبل الـ Time Exit مع تقسيم 75% على TP1
+        sl_dist = min(max(atr_val * 1.00, entry_price * 0.0055), entry_price * 0.0070)
+        tp1_dist = min(max(atr_val * 1.15, entry_price * 0.0060), entry_price * 0.0090)
+        tp2_dist = min(max(atr_val * 1.90, entry_price * 0.0110), entry_price * 0.0160)
     elif strat_type == 'breakout':
         # سقف Stop Loss صارم عند 1.00% وتقريب TP2 عشان نسبة R:R تتظبط
         sl_dist = min(max(atr_val * 1.35, entry_price * 0.0080), entry_price * 0.0100)
@@ -1675,9 +1683,10 @@ def calc_atr_levels(entry_price, atr_val, side, strat_type='pullback'):
         tp1_dist = min(max(atr_val * 1.55, entry_price * 0.0110), entry_price * 0.0180)
         tp2_dist = min(max(atr_val * 2.5, entry_price * 0.0190), entry_price * 0.0320)
     elif strat_type == 'session':
-        sl_dist = min(max(atr_val * 1.5, entry_price * 0.0090), entry_price * 0.0180)
-        tp1_dist = min(max(atr_val * 1.65, entry_price * 0.0115), entry_price * 0.0200)
-        tp2_dist = min(max(atr_val * 3.0, entry_price * 0.0220), entry_price * 0.0380)
+        # تقليل الـ SL وتقريب TP1 لتحسين نسبة العائد للمخاطرة
+        sl_dist = min(max(atr_val * 1.30, entry_price * 0.0075), entry_price * 0.0115)
+        tp1_dist = min(max(atr_val * 1.40, entry_price * 0.0085), entry_price * 0.0140)
+        tp2_dist = min(max(atr_val * 2.30, entry_price * 0.0165), entry_price * 0.0250)
     elif strat_type in ('pullback', 'smart'):
         sl_dist = min(max(atr_val * 1.60, entry_price * 0.0090), entry_price * 0.0180)
         tp1_dist = min(max(atr_val * 1.65, entry_price * 0.0100), entry_price * 0.0190)
@@ -1834,7 +1843,11 @@ def scan_strategy(state, strat_type, dfs_cache, live_prices, btc_regime, margin,
                         tp2 = eff_floor
 
             now_str = now_cairo().strftime('%Y-%m-%d %I:%M:%S %p')
-            tp1_split = 0.70 if level_strat in ('range', 'supertrend') else (0.65 if level_strat == 'scalp' else 0.50)
+            tp1_split = (
+                0.75 if level_strat == 'scalp'
+                else (0.70 if level_strat in ('range', 'supertrend')
+                else (0.60 if level_strat == 'session' else 0.50))
+            )
 
             state['active_trades'][best['sym']] = {
                 'entry': exact_entry,
