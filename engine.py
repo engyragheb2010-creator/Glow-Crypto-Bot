@@ -98,7 +98,7 @@ def load_state_from_cloud():
             res.raise_for_status()
             raw_rec = res.json().get("record", {})
             if not any(k in raw_rec for k in ALL_KNOWN_KEYS):
-                logger.info("JSONBin record empty — initializing fresh 8-strategy state.")
+                logger.info("JSONBin record empty — initializing fresh 4-strategy state.")
                 return get_default_data(START_CAPITAL)
             return normalize_data(raw_rec, default_start_cap=START_CAPITAL)
         except Exception as e:
@@ -198,13 +198,13 @@ def reset_arena():
 
     fresh = get_default_data(START_CAPITAL)
     save_state_to_cloud(fresh)
-    logger.info(f"Reset complete — all 8 strategies set to ${START_CAPITAL:.2f}.")
+    logger.info(f"Reset complete — all 4 strategies set to ${START_CAPITAL:.2f}.")
 
 
 def main():
-    parser = argparse.ArgumentParser(description="OKX Futures 8-Strategy Paper Engine")
+    parser = argparse.ArgumentParser(description="OKX Futures 4-Strategy Paper Engine")
     parser.add_argument("--once", action="store_true", help="Run a single scan cycle (for cron/GitHub Actions)")
-    parser.add_argument("--reset", action="store_true", help="Archive and reset all 8 strategies")
+    parser.add_argument("--reset", action="store_true", help="Archive and reset all 4 strategies")
     args = parser.parse_args()
 
     if not JSONBIN_BIN_ID or not JSONBIN_API_KEY:
