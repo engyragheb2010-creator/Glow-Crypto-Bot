@@ -35,8 +35,8 @@ from core_logic import (
 
 logger = logging.getLogger("sniper_paper_arena_ui")
 
-st.set_page_config(page_title="8-Strategy Crypto Arena v2.1 (OKX Futures)", layout="wide")
-st.title("⚔️ Sniper Bot — 8-Strategy Smart Paper Arena v2.1 (Read-Only Dashboard)")
+st.set_page_config(page_title="4-Strategy Crypto Arena v2.2 (OKX Futures)", layout="wide")
+st.title("⚔️ Sniper Bot — 4-Strategy Smart Paper Arena v2.2 (Read-Only Dashboard)")
 
 
 def _get_secret(key_name, default=""):
@@ -128,9 +128,7 @@ def render_arena_tab(state, strat_key, live_prices, radar_rows, default_margin, 
         tp1_split = float(
             trade.get(
                 'tp1_split',
-                0.75 if strat_key == 'scalp'
-                else (0.70 if strat_key in ('range', 'supertrend')
-                else (0.60 if strat_key == 'session' else 0.50)),
+                0.70 if strat_key in ('scalp', 'range') else 0.50,
             )
         )
         rem_split = 1.0 - tp1_split
@@ -203,7 +201,7 @@ def render_arena_tab(state, strat_key, live_prices, radar_rows, default_margin, 
 # ==========================================
 # الشريط الجانبي (للعرض والتصفية فقط)
 # ==========================================
-st.sidebar.markdown("### 🧪 Paper Arena Viewer (v2.1)")
+st.sidebar.markdown("### 🧪 Paper Arena Viewer (v2.2)")
 st.sidebar.info("🔒 هذه الواجهة **للعرض فقط** ولا تكتب على JSONBin لتجنب تضارب البيانات مع `engine.py` (ما عدا زر الـ Reset أدناه).")
 
 if st.sidebar.button("🔄 Refresh Cloud Data Now"):
@@ -211,10 +209,9 @@ if st.sidebar.button("🔄 Refresh Cloud Data Now"):
     fetch_ohlcv_cached.clear()
     st.rerun()
 
-st.sidebar.caption(f"📏 Fee: {OKX_ROUND_TRIP_FEE * 100:.2f}% Round-Trip | TP1 (50-75%) + BE (+0.35%)")
-st.sidebar.caption("🚀 Scalp v2.1: 15m (SL -0.55%..-0.70% | TP1 +0.60%..+0.90% | TP2 +1.10%..+1.60% | Split 75%)")
-st.sidebar.caption("🛡️ Range/Extreme: ADX <= 20.5 + Vol & 1H EMA Guards")
-st.sidebar.caption("🕒 Session Momentum: 07–20 UTC (ADX >= 21.0 + Vol 1.45x + 1H EMA | Split 60%)")
+st.sidebar.caption(f"📏 Fee: {OKX_ROUND_TRIP_FEE * 100:.2f}% Round-Trip | TP1 (50-70%) + BE (+0.35%)")
+st.sidebar.caption("🚀 Scalp v2.2: 15m (ADX >= 22 | Vol >= 1.30x | SL -0.60%..-0.75% | TP1 +0.85%..+1.20% | TP2 +1.40%..+2.00% | Split 70%)")
+st.sidebar.caption("🛡️ Range: ADX <= 20.5 + Vol & 1H EMA Guards")
 
 trade_margin = st.sidebar.number_input("Display Margin / Trade ($):", min_value=1.0, value=5.0, step=0.5)
 trade_leverage = st.sidebar.slider("Display Leverage (x):", min_value=1, max_value=20, value=5)
@@ -238,7 +235,7 @@ active_filter_date = eval_start_date if use_date_filter else None
 # ==========================================
 st.sidebar.markdown("---")
 st.sidebar.markdown("### ⚙️ إدارة الحساب (Reset)")
-confirm_reset = st.sidebar.checkbox(f"أكيد عايزة أصفر كل الاستراتيجيات الـ 8 لـ ${start_cap:.2f}")
+confirm_reset = st.sidebar.checkbox(f"أكيد عايزة أصفر كل الاستراتيجيات الـ 4 لـ ${start_cap:.2f}")
 
 if st.sidebar.button("🗑️ Reset Arena Now", type="primary", disabled=not confirm_reset):
     if not JSONBIN_BIN_ID or not JSONBIN_MASTER_FALLBACK:
@@ -303,7 +300,7 @@ def live_arena_viewer():
     btc_badge = "🟢 BULLISH" if btc_regime == "BULLISH" else ("🔴 BEARISH" if btc_regime == "BEARISH" else "🟡 NEUTRAL")
     st.info(
         f"🛡️ **BTC Futures Guard (1H):** BTC is **{btc_badge}** (${btc_price:,.1f}) "
-        f"— 8 Paper Strategies v2.1 | Fee: **{OKX_ROUND_TRIP_FEE * 100:.2f}%** | TP1: **50-75%**."
+        f"— 4 Paper Strategies v2.2 | Fee: **{OKX_ROUND_TRIP_FEE * 100:.2f}%** | TP1: **50-70%**."
     )
 
     radars = {}
@@ -321,38 +318,33 @@ def live_arena_viewer():
     max_bal = max(bals.values())
 
     card_meta = [
-        ('breakout',   "⚡ 1. Breakout",       "#f39c12"),
-        ('pullback',   "📈 2. Pullback",       "#2ecc71"),
-        ('range',      "🔄 3. Range",          "#9b59b6"),
-        ('scalp',      "🚀 4. Scalp 15m",      "#00d2ff"),
-        ('smart',      "🧠 5. Smart Auto",     "#ff6b81"),
-        ('supertrend', "🌊 6. Supertrend",     "#1abc9c"),
-        ('session',    "🕒 7. Session Mom.",   "#e67e22"),
-        ('extreme',    "🎯 8. RSI Extreme",    "#e84393"),
+        ('breakout', "⚡ 1. Breakout",  "#f39c12"),
+        ('pullback', "📈 2. Pullback",  "#2ecc71"),
+        ('range',    "🔄 3. Range",     "#9b59b6"),
+        ('scalp',    "🚀 4. Scalp 15m", "#00d2ff"),
     ]
 
-    st.markdown("### 📊 Live Paper Scoreboard (8 Strategies Comparison — v2.1)")
-    for row_items in (card_meta[:4], card_meta[4:]):
-        cols = st.columns(4)
-        for col_obj, (k, title_base, border_c) in zip(cols, row_items):
-            tot_v, win_v, loss_v, wr_v, act_v = calc_stats(states[k])
-            bal_v = bals[k]
-            net_v = bal_v - start_cap
-            t_info = today_summaries[k]
-            crown = " 🏆" if (bal_v == max_bal and bal_v > start_cap) else ""
-            v_col = "#00ff00" if net_v >= 0 else "#ff4b4b"
-            day_col = "#00ff00" if t_info['today_net'] >= 0 else "#ff9f43"
-            with col_obj:
-                st.markdown(
-                    f"<div style='padding:12px; border-radius:10px; background-color:#1e2129; color:#ffffff; border-left: 5px solid {border_c}; margin-bottom:8px;'>"
-                    f"<b style='font-size:13px;'>{title_base}{crown}</b><br>"
-                    f"<span style='font-size:22px; color:{v_col}; font-weight:bold;'>${bal_v:.2f}</span> "
-                    f"<span style='color:{v_col}; font-size:12px;'>({net_v:+.2f}$)</span><br>"
-                    f"<span style='color:#e2e8f0; font-size:11px;'>Act: <b>{act_v}/{MAX_CONCURRENT_TRADES}</b> | Cls: <b>{tot_v}</b> ({win_v}W/{loss_v}L) | WR: <b>{wr_v:.0f}%</b></span><br>"
-                    f"<span style='color:{day_col}; font-size:10px;'>Today (UTC): <b>{t_info['today_net']:+.2f}$</b> ({t_info['today_count']} trades)</span>"
-                    f"</div>",
-                    unsafe_allow_html=True
-                )
+    st.markdown("### 📊 Live Paper Scoreboard (4 Strategies Comparison — v2.2)")
+    cols = st.columns(4)
+    for col_obj, (k, title_base, border_c) in zip(cols, card_meta):
+        tot_v, win_v, loss_v, wr_v, act_v = calc_stats(states[k])
+        bal_v = bals[k]
+        net_v = bal_v - start_cap
+        t_info = today_summaries[k]
+        crown = " 🏆" if (bal_v == max_bal and bal_v > start_cap) else ""
+        v_col = "#00ff00" if net_v >= 0 else "#ff4b4b"
+        day_col = "#00ff00" if t_info['today_net'] >= 0 else "#ff9f43"
+        with col_obj:
+            st.markdown(
+                f"<div style='padding:12px; border-radius:10px; background-color:#1e2129; color:#ffffff; border-left: 5px solid {border_c}; margin-bottom:8px;'>"
+                f"<b style='font-size:13px;'>{title_base}{crown}</b><br>"
+                f"<span style='font-size:22px; color:{v_col}; font-weight:bold;'>${bal_v:.2f}</span> "
+                f"<span style='color:{v_col}; font-size:12px;'>({net_v:+.2f}$)</span><br>"
+                f"<span style='color:#e2e8f0; font-size:11px;'>Act: <b>{act_v}/{MAX_CONCURRENT_TRADES}</b> | Cls: <b>{tot_v}</b> ({win_v}W/{loss_v}L) | WR: <b>{wr_v:.0f}%</b></span><br>"
+                f"<span style='color:{day_col}; font-size:10px;'>Today (UTC): <b>{t_info['today_net']:+.2f}$</b> ({t_info['today_count']} trades)</span>"
+                f"</div>",
+                unsafe_allow_html=True
+            )
 
     if overlap_rows:
         st.warning(f"⚠️ **تنبيه تداخل العملات المفتوحة ({len(overlap_rows)} عملة مشتركة — للمراقبة فقط بدون منع الدخول):**")
@@ -381,10 +373,6 @@ def live_arena_viewer():
         f"📈 Pullback (${bals['pullback']:.2f})",
         f"🔄 Range (${bals['range']:.2f})",
         f"🚀 Scalp 15m (${bals['scalp']:.2f})",
-        f"🧠 Smart (${bals['smart']:.2f})",
-        f"🌊 Supertrend (${bals['supertrend']:.2f})",
-        f"🕒 Session (${bals['session']:.2f})",
-        f"🎯 Extreme (${bals['extreme']:.2f})",
     ])
     for tab_obj, k in zip(tabs, ACTIVE_STRATEGIES):
         with tab_obj:
