@@ -525,7 +525,7 @@ def evaluate_pullback_signal(df_15m, df_1h, btc_regime):
         if ema20 < prev_ema20 * 0.9985:
             return 'NONE', 0.0, "🛡️ LONG Blocked: Falling 15m EMA20"
         touched_ema = (l <= ema20 * 1.003) or (prev_l <= prev_ema20 * 1.003)
-        if touched_ema and c > (ema20 * 1.0003) and c > o and body_ratio >= 0.32 and vol_ratio >= 0.80 and 42 <= rsi <= 65:
+        if touched_ema and c > (ema20 * 1.0003) and c > o and body_ratio >= 0.32 and vol_ratio >= 1.05 and 42 <= rsi <= 65:
             score = (65.0 - abs(rsi - 52.0)) + body_ratio
             return 'BUY', score, f"📈 EMA20 Pullback BUY (RSI {rsi:.1f} | Vol {vol_ratio:.1f}x)"
         return 'NONE', 0.0, f"👀 1H Bull — Watching Confirmed Pullback ~ ${ema20:.4f}"
@@ -536,7 +536,7 @@ def evaluate_pullback_signal(df_15m, df_1h, btc_regime):
         if ema20 > prev_ema20 * 1.0015:
             return 'NONE', 0.0, "🛡️ SHORT Blocked: Rising 15m EMA20"
         touched_ema = (h >= ema20 * 0.997) or (prev_h >= prev_ema20 * 0.997)
-        if touched_ema and c < (ema20 * 0.9997) and c < o and body_ratio >= 0.32 and vol_ratio >= 0.80 and 35 <= rsi <= 58:
+        if touched_ema and c < (ema20 * 0.9997) and c < o and body_ratio >= 0.32 and vol_ratio >= 1.05 and 35 <= rsi <= 58:
             score = (65.0 - abs(rsi - 48.0)) + body_ratio
             return 'SELL', score, f"📉 EMA20 Pullback SELL (RSI {rsi:.1f} | Vol {vol_ratio:.1f}x)"
         return 'NONE', 0.0, f"👀 1H Bear — Watching Pullback ~ ${ema20:.4f}"
@@ -1380,9 +1380,9 @@ def calc_atr_levels(entry_price, atr_val, side, strat_type='pullback'):
         tp1_dist = min(max(atr_val * 1.65, entry_price * 0.0115), entry_price * 0.0170)
         tp2_dist = min(max(atr_val * 2.40, entry_price * 0.0190), entry_price * 0.0280)
     elif strat_type == 'pullback':
-        sl_dist = min(max(atr_val * 1.60, entry_price * 0.0090), entry_price * 0.0180)
-        tp1_dist = min(max(atr_val * 1.65, entry_price * 0.0100), entry_price * 0.0190)
-        tp2_dist = min(max(atr_val * 2.80, entry_price * 0.0180), entry_price * 0.0340)
+        sl_dist = min(max(atr_val * 1.45, entry_price * 0.0090), entry_price * 0.0150)
+        tp1_dist = min(max(atr_val * 1.45, entry_price * 0.0110), entry_price * 0.0160)
+        tp2_dist = min(max(atr_val * 2.60, entry_price * 0.0180), entry_price * 0.0300)
     else:  # range
         sl_dist = min(max(atr_val * 1.5, entry_price * 0.0085), entry_price * 0.0180)
         tp1_dist = min(max(atr_val * 1.6, entry_price * 0.0110), entry_price * 0.0195)
