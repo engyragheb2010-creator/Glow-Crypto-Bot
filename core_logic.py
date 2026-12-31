@@ -82,7 +82,8 @@ STRAT_SHORT_LABELS = {
 
 
 def is_legacy_5m_trade(strat_type, trade):
-    return strat_type == 'scalp' and isinstance(trade, dict) and ('5m' in str(trade.get('mode', '')))
+    mode_str = str(trade.get('mode', '')) if isinstance(trade, dict) else ''
+    return strat_type == 'scalp' and ('5m' in mode_str) and ('15m' not in mode_str)
 
 
 def get_trade_time_rule(strat_type, trade=None):
