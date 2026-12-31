@@ -1371,10 +1371,10 @@ def update_strategy_trades(state, strat_type, live_prices, dfs_cache, default_ma
 
 def calc_atr_levels(entry_price, atr_val, side, strat_type='pullback'):
     if strat_type == 'scalp':
-        # تعديل الـ TP1/TP2 والـ SL لتغطية العمولة بهامش ربح صافي أفضل مع تقسيم 70% على TP1
-        sl_dist = min(max(atr_val * 1.10, entry_price * 0.0060), entry_price * 0.0075)
-        tp1_dist = min(max(atr_val * 1.35, entry_price * 0.0085), entry_price * 0.0120)
-        tp2_dist = min(max(atr_val * 2.15, entry_price * 0.0140), entry_price * 0.0200)
+        # توسيع الـ SL شوية لفريم 15m عشان ما يضربش من ذيول الشموع + ضبط TP1/TP2 لتغطية العمولة بربح صافي
+        sl_dist = min(max(atr_val * 1.30, entry_price * 0.0075), entry_price * 0.0100)
+        tp1_dist = min(max(atr_val * 1.45, entry_price * 0.0095), entry_price * 0.0130)
+        tp2_dist = min(max(atr_val * 2.30, entry_price * 0.0155), entry_price * 0.0220)
     elif strat_type == 'breakout':
         sl_dist = min(max(atr_val * 1.35, entry_price * 0.0080), entry_price * 0.0100)
         tp1_dist = min(max(atr_val * 1.65, entry_price * 0.0115), entry_price * 0.0170)
